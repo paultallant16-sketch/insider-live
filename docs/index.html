@@ -101,6 +101,7 @@ details summary{cursor:pointer}.wl{display:flex;flex-wrap:wrap;gap:6px;margin-to
   <button data-v="feed">Live feed</button>
   <button data-v="teams">Teams</button>
   <button data-v="kols">KOLs</button>
+  <button data-v="book">Wallet Book</button>
   <button data-v="alerts">Alerts</button>
   <button data-v="new">Past $500K</button>
   <button data-v="how">How to read this</button>
@@ -117,7 +118,7 @@ details summary{cursor:pointer}.wl{display:flex;flex-wrap:wrap;gap:6px;margin-to
 const CH=['All','Solana','Robinhood','BSC','Base','Ethereum'];
 const GM={Solana:'sol',Robinhood:'robinhood',BSC:'bsc',Base:'base',Ethereum:'eth'};
 const DS={Solana:'solana',Robinhood:'robinhood',BSC:'bsc',Base:'base',Ethereum:'ethereum'};
-const VIEWS=['signals','hot','best','feed','teams','kols','alerts','new','how'];
+const VIEWS=['signals','hot','best','feed','teams','kols','book','alerts','new','how'];
 const NTFY_TOPIC='insider-live-49ab55a62a52',NTFY_URL='https://ntfy.sh/'+NTFY_TOPIC;
 const PROVEN_GRADES=new Set(['Elite','Strong','Tested']);
 const AGE_MAX=72,FEED_MIN=100,HOT_MIN=200;
@@ -228,7 +229,7 @@ function render(keep){
   if(!lastLoad){$('#view').innerHTML='<div class="card empty">Loading the latest scan…</div>';return}
   const same=view===lastView,open=same?[...document.querySelectorAll('#view details[open]')].map(d=>d.dataset.id):[];
   const sc=$('#view .scroll'),st=keep&&same&&sc?sc.scrollTop:0;
-  try{({signals:vSignals,hot:vHot,best:vBest,feed:vFeed,teams:vTeams,kols:vKols,alerts:vAlerts,new:vNew,how:vHow}[view]||vSignals)()}
+  try{({signals:vSignals,hot:vHot,best:vBest,feed:vFeed,teams:vTeams,kols:vKols,book:vBook,alerts:vAlerts,new:vNew,how:vHow}[view]||vSignals)()}
   catch(e){console.error(e);$('#view').innerHTML='<div class="card empty">Something in the data could not be shown on this tab. It will retry on the next refresh.</div>'}
   if(open.length)document.querySelectorAll('#view details').forEach(d=>{if(open.includes(d.dataset.id))d.open=true});
   const sc2=$('#view .scroll');if(sc2&&st)sc2.scrollTop=st;
@@ -352,6 +353,57 @@ function vTeams(){
     <td class="n hide-m">${a?a.b24:0}${a&&a.u24?`<div class="chain">${usd(a.u24)}</div>`:''}</td>
     <td class="hide-m muted">${a?[...a.toks].slice(0,5).map(esc).join(', '):''}</td></tr>`}).join('')||'<tr><td colspan="6" class="empty">No teams match.</td></tr>'}
   </tbody></table></div>`;
+}
+
+/* ---------- Wallet Book ---------- */
+let bookCat='all',bookMax=300;
+const ROLE={leader:'leader',member:'member',funder:'funder',dev:'dev',kol:'KOL wallet',kol_public:'KOL public wallet',side:'side wallet',bundle:'launch bundle',farm:'farm wallet',exit:'dumps on buyers',sniper:'sniper',deployer:'deployer'};
+function bookCatOf(g,role){
+  if(g.kind==='kol')return /avoid|dump/i.test(str(g.kol_grade))?'avoid':'kol';
+  if(g.flag||g.kind==='ring'){const t=(str(g.name)+' '+str(g.flag)+' '+str(g.flag_reason)).toLowerCase();
+    if(/dev.?farm|farm|dev buy|bundle/.test(t)||['farm','bundle','dev'].includes(role))return'farm';return'avoid'}
+  if(g.kind==='kol')return'kol';
+  if(role==='funder')return'funder';
+  if(role==='dev'||g.kind==='deployer'||role==='deployer')return'dev';
+  if(isProven(g.id))return'proven';
+  return'team'}
+const BOOKCAT={all:'All',proven:'Proven teams',team:'Other teams',kol:'KOLs',funder:'Funders',dev:'Devs',farm:'⚠ Dev farms & bundles',avoid:'⚠ Dump rings'};
+const BOOKTAG={proven:'up',team:'muted',kol:'muted',funder:'muted',dev:'muted',farm:'down',avoid:'down'};
+function bookLabel(g,role,cat){
+  const who=cat==='farm'?'DEV FARM':cat==='avoid'?'AVOID':cat==='kol'?'KOL':cat==='funder'?'FUNDER':cat==='dev'?'DEV':cat==='proven'?'PROVEN TEAM':'TEAM';
+  return[str(g.chain).toUpperCase(),who,g.kind==='kol'?(g.kol_grade||''):g.grade&&cat!=='farm'&&cat!=='avoid'?g.grade:'',g.kind==='kol'&&g.twitter?(g.nick||g.name)+' (@'+g.twitter+')':g.nick||g.name||g.id,ROLE[role]||role||''].filter(Boolean).join(' · ')}
+let BOOK=null,BOOKAT=0;
+function buildBook(){
+  if(BOOK&&BOOKAT===lastLoad)return BOOK;
+  const W={},last={};
+  D.moves.forEach(m=>{if(m.side!=='buy'||!m.wallet)return;const k=str(m.chain)+'|'+str(m.wallet).toLowerCase();if(!last[k]||(num(m.ts)||0)>(num(last[k].ts)||0))last[k]=m});
+  D.groups.forEach(g=>arr(g.wallets).forEach(x=>{if(typeof x==='string')x={w:x,role:g.kind==='kol'?'kol':'member'};if(!x||!x.w)return;const w=str(x.w),k=str(g.chain)+'|'+w.toLowerCase();
+    const e=W[k]||(W[k]={w,chain:g.chain,groups:[],cats:new Set()});const cat=bookCatOf(g,x.role);e.cats.add(cat);e.groups.push({g,role:x.role,cat})}));
+  const rank={farm:0,avoid:1,proven:2,kol:3,funder:4,dev:5,team:6};
+  BOOK=Object.entries(W).map(([k,e])=>{e.groups.sort((a,b)=>rank[a.cat]-rank[b.cat]);const top=e.groups[0];
+    return{...e,cat:top.cat,label:bookLabel(top.g,top.role,top.cat),last:last[k]||null,
+      text:[e.w,e.chain,...e.groups.map(x=>[x.g.nick,x.g.name,x.g.label,x.g.id,x.g.style,x.g.twitter,x.role].join(' '))].map(str).join(' ').toLowerCase()}});
+  BOOKAT=lastLoad;return BOOK}
+function vBook(){
+  const all=buildBook().filter(inChain),cnts={};all.forEach(e=>e.cats.forEach(c=>cnts[c]=(cnts[c]||0)+1));
+  const rows=all.filter(e=>(bookCat==='all'||e.cats.has(bookCat))&&(!q||e.text.includes(q)))
+    .sort((a,b)=>(num(b.last&&b.last.ts)||0)-(num(a.last&&a.last.ts)||0)||a.label.localeCompare(b.label));
+  const multi=all.filter(e=>e.groups.length>1).length;
+  $('#view').innerHTML=`<p class="lead">Every wallet we know, with one clear label each: <b>chain · what it is · grade · team · role</b>. Wallets in the same team share a funder, move money to each other or buy in the same second, so treat a team as one owner. <b>⚠ Dev farms</b> are the launcher's own fake buyers and <b>⚠ dump rings</b> sell into followers: their buys never trigger signals. Wallets that recently bought come first.</p>
+  <div class="summary">
+    <div class="kpi"><span>Wallets${chain!=='All'?' on '+esc(chain):''}</span><b>${all.length.toLocaleString()}</b></div>
+    <div class="kpi"><span>Proven teams</span><b>${(cnts.proven||0).toLocaleString()}</b><small>wallets</small></div>
+    <div class="kpi"><span>⚠ Farms, bundles & rings</span><b>${((cnts.farm||0)+(cnts.avoid||0)).toLocaleString()}</b><small>wallets</small></div>
+    <div class="kpi"><span>In more than one group</span><b>${multi.toLocaleString()}</b><small>linked across teams</small></div>
+  </div>
+  <div class="bar seg">${Object.entries(BOOKCAT).map(([k,v])=>`<button data-wb="${k}" class="${bookCat===k?'on':''}">${esc(v)}${k==='all'?'':' ('+(cnts[k]||0)+')'}</button>`).join('')}</div>
+  <div class="card scroll"><table><thead><tr><th>Wallet</th><th>Label</th><th class="hide-m">Also in</th><th>Last buy seen</th></tr></thead><tbody>
+  ${rows.slice(0,bookMax).map(e=>`<tr><td style="white-space:nowrap"><a class="mono" href="${esc(`https://gmgn.ai/${net(GM,e.chain)}/address/${encodeURIComponent(e.w)}`)}" target="_blank" rel="noopener">${short(e.w)}</a><div class="chain">${esc(e.chain||'?')}</div></td>
+    <td><span class="tag ${BOOKTAG[e.cat]||''}">${e.cat==='farm'||e.cat==='avoid'?'⚠ ':''}${esc(e.label)}</span>${e.groups[0].g.flag_reason?`<div class="chain down">${esc(e.groups[0].g.flag_reason)}</div>`:e.groups[0].g.about?`<div class="chain">${esc(e.groups[0].g.about)}</div>`:''}</td>
+    <td class="hide-m">${e.groups.length>1?chips(e.groups.slice(1).map(x=>x.g.id),3):'<span class="faint">—</span>'}</td>
+    <td>${e.last?`<span class="buy">bought</span> <b>${symOf(e.last)}</b> ${usd(e.last.usd)}<div class="chain">${ago(e.last.ts)}</div>`:'<span class="faint">none recently</span>'}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">No wallets match.</td></tr>'}
+  </tbody></table></div>
+  ${rows.length>bookMax?`<div class="bar seg"><button data-wm="1">Show more (${(rows.length-bookMax).toLocaleString()} left)</button></div>`:''}`;
 }
 
 /* ---------- Alerts ---------- */
@@ -479,7 +531,9 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   else if(d.s){hotSmall=!hotSmall;render()}
   else if(d.n){newAll=d.n==='all';render()}
   else if(d.r){showRisky=!showRisky;render()}
-  else if(d.k){kolG=d.k;render()}});
+  else if(d.k){kolG=d.k;render()}
+  else if(d.wb){bookCat=d.wb;bookMax=300;render()}
+  else if(d.wm){bookMax+=500;render()}});
 let qT=0;$('#q').addEventListener('input',e=>{clearTimeout(qT);const v=e.target.value.trim().toLowerCase();qT=setTimeout(()=>{if(v!==q){q=v;render()}},120)});
 window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEWS.includes(v)&&v!==view){view=v;render()}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-lastLoad>110000)load()});
