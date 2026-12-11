@@ -254,8 +254,8 @@ def tradable(info, sf, strict=True, key=None):
         why.append('liquidity under $10K')
     elif mc and mc > 100 * liq:
         why.append('market cap far above liquidity')
-    if key and key in RISK_TOK:
-        why.extend(RISK_TOK[key])
+    if key and RISK_TOK.get(key):              # .get: the fast watcher rebuilds RISK_TOK from another thread
+        why.extend(RISK_TOK.get(key) or [])
     if sf:
         if sf.get('honeypot') is True:
             why.append("honeypot: can't sell")
@@ -976,7 +976,8 @@ def notify(rows, gmap):
         age_txt = f"{int(age * 60)}m old" if age < 1 else f"{age:.0f}h old"
         mc = r.get('mc_at_signal') or 0
         body = (f"{r['n_teams']} proven team(s), {r['n_wallets']} wallet(s) bought ${r['buy_usd']:,.0f} "
-                f"in {r['sym']} on {r['chain']} ({age_txt}, MC ${mc:,.0f}). {names}")
+                f"in {r['sym']} on {r['chain']} ({age_txt}, MC ${mc:,.0f}). {names}"
+                + (f". A wallet woke up after {r['woke']} days" if r.get('woke') else ''))
         payload = dict(topic=topic, title=f"BUY SIGNAL {r['sym']} ({r['chain']})", message=body,
                        tags=['rotating_light'], priority=4,
                        click=f"https://gmgn.ai/{GMGN_NET.get(r['chain'], r['chain'])}/token/{r['ca']}")
@@ -1436,6 +1437,53 @@ def kol_rows(groups, kmoves, tokens, safe):
     return rows
 
 
+# ---------------------------------------------------------------- old wallets waking up
+WOKE_DAYS = 30          # a buy after this many days without any activity we saw is tagged "woke up after N days"
+LAST_SEEN_CAP = 30000
+
+
+def last_seen_boot(moves, kmoves, mine):
+    """First run only: per-wallet last activity from the one-off history file (data/last_seen_boot.json, built from
+    the git history of the page data), the moves on the page, and team mining."""
+    ls = {w: int(t) for w, t in (load(os.path.join(DATA, 'last_seen_boot.json'), {}).get('w') or {}).items()}
+    for m in moves + kmoves:
+        w = m['wallet'] if m['chain'] == 'Solana' else m['wallet'].lower()
+        if m['ts'] > ls.get(w, 0):
+            ls[w] = m['ts']
+    for w, r in (mine.get('w') or {}).items():
+        try:
+            if r[3] and r[3] > ls.get(w, 0):
+                ls[w] = int(r[3])
+        except Exception:
+            pass
+    return ls
+
+
+def touch_activity(ls, m):
+    """Record one move as activity; a buy after WOKE_DAYS+ of nothing gets m['woke'] = days."""
+    w = m['wallet'] if m['chain'] == 'Solana' else m['wallet'].lower()
+    prev = ls.get(w)
+    if m['side'] == 'buy' and prev and 'woke' not in m and m['ts'] - prev >= WOKE_DAYS * 86400:
+        m['woke'] = int((m['ts'] - prev) // 86400)
+    if m['ts'] > (prev or 0):
+        ls[w] = int(m['ts'])
+
+
+def note_activity(ls, newmoves, watched):
+    """ls: wallet -> last activity we saw (or when we started watching it). Tags each buy that comes after
+    WOKE_DAYS+ of nothing with m['woke'] = days, then records every move as activity."""
+    for m in sorted(newmoves, key=lambda m: m['ts']):
+        touch_activity(ls, m)
+    for w in watched:
+        ls.setdefault(w, NOW)                        # newly watched: its quiet time counts from now
+    for w in [w for w in ls if w not in watched]:
+        ls.pop(w)
+    if len(ls) > LAST_SEEN_CAP:
+        for w in sorted(ls, key=ls.get)[:len(ls) - LAST_SEEN_CAP]:
+            ls.pop(w)
+    return ls
+
+
 # ---------------------------------------------------------------- main
 def main():
     groups, watch = load_seed()                              # teams + wallets from the research
@@ -1514,6 +1562,14 @@ def main():
 
     # moves we could not price last time (token not indexed yet, rate limit) get another try for an hour
     newmoves = st.get('pending', []) + newmoves
+    ls = None
+    try:                                             # per-wallet last activity: tags old wallets waking up
+        if not isinstance(st.get('last_seen'), dict) or not st['last_seen']:
+            st['last_seen'] = last_seen_boot(moves, kmoves, mine)
+        ls = st['last_seen']
+    except Exception as e:
+        ERRORS.append(f'last seen: {type(e).__name__} {str(e)[:80]}')
+    newmoves.sort(key=lambda m: m['ts'])             # oldest first: the first buy after a long silence is the one tagged
     # token names / prices for everything new
     by_chain = {}
     for m in newmoves:
@@ -1558,11 +1614,18 @@ def main():
             continue                       # unpriced after an hour: airdrop spam / unknown token
         if usd < 5:
             continue                       # dust and rounding noise
+        if ls is not None:                 # only real (priced) moves count as activity: unpriced airdrop spam
+            try:                           # must not reset a wallet's quiet time
+                touch_activity(ls, m)
+            except Exception as e:
+                ERRORS.append(f'last seen: {type(e).__name__}')
         gids = watch.get(m['chain'], {}).get(m['wallet'] if m['chain'] == 'Solana' else m['wallet'].lower()) \
             or watch.get(m['chain'], {}).get(m['wallet'], [])
         row = dict(chain=m['chain'], wallet=m['wallet'], groups=gids, ts=m['ts'], side=m['side'],
                    ca=m['ca'], sym=sym, usd=round(usd, 2) if usd else None,
                    mc=info.get('mc'), tx=m['tx'], new=NOW)
+        if m.get('woke'):
+            row['woke'] = m['woke']                # days without any activity we saw before this buy
         team_ids = [g for g in gids if g not in kol_ids]
         if team_ids and len(team_ids) < len(gids):
             kmoves.append(dict(row, groups=[g for g in gids if g in kol_ids]))
@@ -1573,6 +1636,11 @@ def main():
             kmoves.append(row)
 
     st['pending'] = pending[-500:]
+    if ls is not None:
+        try:
+            note_activity(ls, [], {w for c in watch.values() for w in c})   # new wallets start now; prune; cap
+        except Exception as e:
+            ERRORS.append(f'last seen: {type(e).__name__} {str(e)[:80]}')
     cut = NOW - KEEP_DAYS * 86400
     moves = [m for m in moves if m['ts'] >= cut]
     moves.sort(key=lambda m: -m['ts'])
@@ -1791,11 +1859,12 @@ def main():
             continue
         k = f"{m['chain']}|{m['ca']}"
         c = cand.setdefault(k, dict(chain=m['chain'], ca=m['ca'], sym=m['sym'], buy=0.0, sell=0.0, wallets=set(),
-                                    teams=set(), first=m['ts'], big=0.0))
+                                    teams=set(), first=m['ts'], big=0.0, woke=0))
         usd = m.get('usd') or 0
         if m['side'] == 'buy':
             if usd < 50:
                 continue                              # dust
+            c['woke'] = max(c['woke'], m.get('woke') or 0)
             c['buy'] += usd
             c['big'] = max(c['big'], usd)
             c['wallets'].add(m['wallet'])
@@ -1834,6 +1903,8 @@ def main():
         r.update(trusted=sorted(c['teams'] & trusted)[:6], sym=info.get('sym') or c['sym'], buy_usd=round(c['buy'], 2), sell_usd=round(c['sell'], 2),
                  n_wallets=len(c['wallets']), teams=sorted(c['teams'])[:8], n_teams=len(c['teams']),
                  biggest=round(c['big'], 2), last_seen=NOW)
+        if c['woke']:
+            r['woke'] = max(r.get('woke') or 0, c['woke'])
     cas = {}
     for r in sigs.values():
         if NOW - r['first_signal'] < 3 * 86400:
@@ -1970,6 +2041,8 @@ def main():
                 solana=dict({k: v for k, v in st.get('sol', {}).items() if k not in ('last', 'seen')},
                             wallets=len(watch.get('Solana', {}))),
                 exchanges=dict(known=len(INFRA), dropped=[dict(group=g, wallet=w, what=x) for g, w, x in INFRA_SKIPPED[:100]]))
+    try: __import__('groupbook').update(out_groups, moves + kmoves, tokens, st, OUT)  # noqa: E701
+    except Exception as e: ERRORS.append(f'groupbook: {type(e).__name__}')  # noqa: E701
     save(os.path.join(OUT, 'moves.json'), dict(updated=NOW, rows=moves))
     save(os.path.join(OUT, 'groups.json'), dict(updated=NOW, rows=out_groups))
     save(os.path.join(OUT, 'alerts.json'), dict(updated=NOW, rows=alerts[:500]))
