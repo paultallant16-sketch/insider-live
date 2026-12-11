@@ -5,6 +5,7 @@ on:
   workflow_dispatch: {}
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: scan
   cancel-in-progress: false
@@ -13,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
+      - name: Note the start time
+        run: echo "START_TS=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -34,3 +37,10 @@ jobs:
             fi
             sleep 15
           done
+      - name: Start the next run straight away (GitHub's schedule can be hours late)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # only after a long run, so a broken job can never restart itself in a tight loop
+          if [ $(( $(date +%s) - START_TS )) -gt 3600 ]; then gh workflow run scan.yml --ref main -R "$GITHUB_REPOSITORY" || true; fi
