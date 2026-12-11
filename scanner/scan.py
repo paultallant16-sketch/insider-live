@@ -989,6 +989,78 @@ def notify(rows, gmap):
             ERRORS.append(f'ntfy: {type(e).__name__}')
 
 
+# ---------------------------------------------------------------- exchanges, bots and bridges: never team wallets
+# Free public lists, refreshed once a day: Etherscan's label cloud via dawsbot/eth-labels (MIT) and Dune Spellbook's
+# exchange lists (EVM + Solana). A wallet on these lists is an exchange hot wallet, MEV bot, router or bridge: being
+# funded by it, or buying alongside it, says nothing about who owns a wallet, so it never joins a team or a ring.
+INFRA = {}              # address (0x lower-cased) -> 'Binance 14 (exchange)'
+INFRA_SKIPPED = []      # (group id, wallet, what it is) dropped this pass
+INFRA_SRC = [
+    ('ethlabels', 'https://raw.githubusercontent.com/dawsbot/eth-labels/v1/data/csv/accounts.csv'),
+    ('dune_evm', 'https://raw.githubusercontent.com/duneanalytics/spellbook/main/dbt_subprojects/hourly_spellbook/'
+                 'models/_sector/cex/addresses/chains/cex_evms_addresses.sql'),
+    ('dune_sol', 'https://raw.githubusercontent.com/duneanalytics/spellbook/main/dbt_subprojects/hourly_spellbook/'
+                 'models/_sector/cex/addresses/chains/solana/cex_solana_addresses.sql'),
+]
+INFRA_KIND = [('exploit', 'hacker'), ('exploiter', 'hacker'), ('hack', 'hacker'), ('pegged', 'token'),
+              ('mev-bot', 'MEV bot'), ('erc-4337-bundler', 'bundler'), ('bridge', 'bridge'), ('router', 'router'),
+              ('aggregator', 'router'), ('exchange', 'exchange'), ('binance', 'exchange'), ('coinbase', 'exchange'),
+              ('kraken', 'exchange'), ('okx', 'exchange'), ('okex', 'exchange'), ('kucoin', 'exchange'), ('bybit', 'exchange'),
+              ('gate', 'exchange'), ('mexc', 'exchange'), ('bitget', 'exchange'), ('htx', 'exchange'), ('huobi', 'exchange'),
+              ('crypto-com', 'exchange'), ('bitfinex', 'exchange'), ('gemini', 'exchange'), ('bitstamp', 'exchange'),
+              ('deribit', 'exchange'), ('bilaxy', 'exchange'), ('bithumb', 'exchange'), ('upbit', 'exchange'),
+              ('poloniex', 'exchange'), ('hitbtc', 'exchange'), ('bitmart', 'exchange'), ('lbank', 'exchange')]
+
+
+def _infra_parse(kind, text):
+    out = {}
+    if kind == 'ethlabels':
+        import csv, io
+        for r in csv.DictReader(io.StringIO(text)):
+            lab = (r.get('label') or '').lower()
+            what = next((v for k, v in INFRA_KIND if re.search(r'(^|-)' + re.escape(k) + r'(-|$)', lab)), None)
+            if what == 'exchange' and lab.endswith('-exchange') and lab != 'exchange':
+                what = 'DEX'                          # pharaoh-exchange, canary-exchange ...: protocols, not CEXs
+            if what and (r.get('address') or '').startswith('0x'):
+                out[r['address'].lower()] = f"{(r.get('nameTag') or r['label']).strip()} ({what})"
+    elif kind == 'dune_evm':
+        for a, n, dn in re.findall(r"\(\s*(0x[0-9a-fA-F]{40})\s*,\s*'([^']*)'\s*,\s*'([^']*)'", text):
+            out[a.lower()] = f'{dn} (exchange)'
+    elif kind == 'dune_sol':
+        for a, n, dn in re.findall(r"\(\s*'solana'\s*,\s*'([1-9A-HJ-NP-Za-km-z]{32,44})'\s*,\s*'([^']*)'\s*,\s*'([^']*)'", text):
+            out[a] = f'{dn} (exchange)'
+    return out
+
+
+def load_infra():
+    """Cached in /tmp for a day (outside the repo, so it never bloats the data commits)."""
+    if INFRA:
+        return INFRA
+    path = '/tmp/insider_infra.json'
+    c = load(path, {})
+    if c.get('at', 0) < time.time() - 86400 or len(c.get('m', {})) < 1000:
+        m = {}
+        for kind, url in INFRA_SRC:
+            try:
+                req = urllib.request.Request(url, headers={'User-Agent': UA})
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    m.update(_infra_parse(kind, r.read().decode('utf-8', 'replace')))
+            except Exception as e:
+                ERRORS.append(f'exchange list {kind}: {type(e).__name__} {str(e)[:60]}')
+        if len(m) >= 1000:
+            c = {'at': time.time(), 'm': m}
+            try:
+                save(path, c)
+            except Exception:
+                pass
+    INFRA.update(c.get('m', {}))
+    return INFRA
+
+
+def infra_of(w):
+    return INFRA.get(w.lower() if w.startswith('0x') else w)
+
+
 # ---------------------------------------------------------------- seed
 ROLE = {'l': 'leader', 'm': 'member', 'f': 'funder', 's': 'solo', 'd': 'deployer', 'p': 'pre-pump buyer'}
 
@@ -996,6 +1068,10 @@ ROLE = {'l': 'leader', 'm': 'member', 'f': 'funder', 's': 'solo', 'd': 'deployer
 def load_seed():
     """data/seed.txt: id, chain, kind, tier, name, winners, failed, profit, last_ts, wallets ("addr:r addr:r ...")."""
     groups, watch = [], {}
+    try:
+        load_infra()
+    except Exception as e:
+        ERRORS.append(f'exchange list: {type(e).__name__} {str(e)[:60]}')
     with open(os.path.join(DATA, 'seed.txt'), encoding='utf-8') as f:
         for line in f:
             p = line.rstrip('\n').split('|')
@@ -1007,10 +1083,15 @@ def load_seed():
                 w, _, r = tok.partition(':')
                 if chain != 'Solana':
                     w = w.lower()
+                if infra_of(w):
+                    INFRA_SKIPPED.append((gid, w, infra_of(w)))
+                    continue
                 ws.append(dict(w=w, role=ROLE.get(r, r)))
                 watch.setdefault(chain, {}).setdefault(w, [])
                 if gid not in watch[chain][w]:
                     watch[chain][w].append(gid)
+            if not ws:
+                continue
             groups.append(dict(id=gid, chain=chain, kind=p[2], tier=p[3], name=p[4], n=len(ws),
                                winners=int(p[5] or 0), failed=int(p[6] or 0), profit=int(p[7] or 0),
                                seed_last_ts=int(p[8]) if p[8] else None, wallets=ws,
@@ -1041,6 +1122,7 @@ def load_flags(groups, watch):
                 except Exception:
                     st_ = {}
                 wl = [w if chain == 'Solana' else w.lower() for w in ws.split(';') if w]
+                wl = [w for w in wl if not infra_of(w)]
                 if not wl or gid in kols:
                     continue
                 kols[gid] = dict(id=gid, chain=chain, kind='kol', tier='K', name=name, twitter=tw, n=len(wl),
@@ -1056,6 +1138,9 @@ def load_flags(groups, watch):
                 chain, w, role, name, note = p[1], p[2], p[3], p[4], p[5]
                 if chain != 'Solana':
                     w = w.lower()
+                if infra_of(w):
+                    INFRA_SKIPPED.append(('ring ' + name, w, infra_of(w)))
+                    continue
                 gid = 'RING:' + (re.sub(r'[^A-Za-z0-9]+', '', name)[:20] or 'x') + f'-{zlib.crc32(name.encode()) % 1000:03d}'
                 g = rings.get((chain, gid))
                 if not g:
@@ -1216,7 +1301,8 @@ def mine_trades(mine, tokens, watched):
     for pk in [k for k in pairs if any(x not in mw for x in k.split('|'))]:
         pairs.pop(pk)
     # build auto teams
-    good = {w for w, r in mw.items() if r[0] >= 3 and r[0] / max(1, r[1]) >= 0.5 and w not in watched}
+    good = {w for w, r in mw.items() if r[0] >= 3 and r[0] / max(1, r[1]) >= 0.5 and w not in watched
+            and not infra_of(w)}
     parent = {w: w for w in good}
 
     def find(x):
@@ -1253,7 +1339,9 @@ def add_auto_teams(groups, watch, mine):
     for t in mine.get('teams', []):
         if t['id'] in have:
             continue
-        w0 = t['wallets']
+        w0 = [w for w in t['wallets'] if not infra_of(w)]
+        if not w0:
+            continue
         g = dict(id=t['id'], chain=t['chain'], kind='auto', tier='A', name=f"Auto-found crew ({len(w0)})",
                  n=len(w0), winners=t['hits'], failed=t['tries'] - t['hits'], profit=0, seed_last_ts=None,
                  wallets=[dict(w=w, role='member') for w in w0],
@@ -1880,7 +1968,8 @@ def main():
                                  if c in BLOCKSCOUT else st.get('evm', {}).get(c, {})),
                                 wallets=len(watch.get(c, {}))) for c in EVM},
                 solana=dict({k: v for k, v in st.get('sol', {}).items() if k not in ('last', 'seen')},
-                            wallets=len(watch.get('Solana', {}))))
+                            wallets=len(watch.get('Solana', {}))),
+                exchanges=dict(known=len(INFRA), dropped=[dict(group=g, wallet=w, what=x) for g, w, x in INFRA_SKIPPED[:100]]))
     save(os.path.join(OUT, 'moves.json'), dict(updated=NOW, rows=moves))
     save(os.path.join(OUT, 'groups.json'), dict(updated=NOW, rows=out_groups))
     save(os.path.join(OUT, 'alerts.json'), dict(updated=NOW, rows=alerts[:500]))
