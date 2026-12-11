@@ -20,12 +20,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Watch proven team wallets every ~20 seconds and alert on buys (about 5.5 hours per job)
+      - name: Websocket client for realtime Solana (optional; without it Solana falls back to polling)
+        run: pip install --disable-pip-version-check -q 'websockets==13.1' || echo "websockets not installed - Solana will poll"
+      - name: Follow the chain heads + Solana websockets and alert within seconds of a team buy (about 5.5 hours per job)
         env:
           NTFY_TOPIC: 'insider-live-49ab55a62a52'
           FAST_SECONDS: '19500'
           FAST_MIN_USD: '50'
-          FAST_CYCLE: '20'
+          FAST_CYCLE: '15'            # Solana: poll wallets without a live websocket subscription this often
+          FAST_SWEEP: '300'           # Solana: poll every wallet this often as a safety net
+          FAST_CHECK_TIMEOUT: '3'     # alert "checks pending" rather than wait longer for token / holder checks
+          FAST_EVM_POLL: 'Robinhood=1,BSC=1,Base=1,Ethereum=2'
+          FAST_STATS_EVERY: '600'     # latency summary (median / p90 per chain) every 10 minutes
+          PYTHONUNBUFFERED: '1'
         run: python scanner/fast.py
       - name: Start the next run straight away (GitHub's schedule can be hours late)
         if: always()

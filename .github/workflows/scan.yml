@@ -20,6 +20,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Build the woke-up history once (per-wallet last activity from the git history)
+        run: |
+          if [ ! -f data/last_seen_boot.json ]; then
+            git fetch -q --unshallow || true
+            python scanner/build_last_seen_boot.py . 4 > /tmp/lsb.json && mv /tmp/lsb.json data/last_seen_boot.json || echo 'woke-up history not built'
+          fi
       - name: Scan all chains on a loop (about 5.5 hours per job)
         env:
           RUN_BUDGET: '520'
