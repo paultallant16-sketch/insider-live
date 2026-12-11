@@ -29,7 +29,8 @@ EVM = {
                       rpcs=['https://base-rpc.publicnode.com', 'https://mainnet.base.org', 'https://base.drpc.org'],
                       wide=['https://1rpc.io/base', 'https://base.drpc.org'], wide_range=50),
     'Ethereum':  dict(gt='eth', block_s=12.0, max_range=500, back=150,
-                      rpcs=['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://eth.llamarpc.com']),
+                      rpcs=['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://eth.llamarpc.com'],
+                      wide=['https://rpc.flashbots.net'], wide_range=50),
     'Robinhood': dict(gt='robinhood', block_s=0.106, max_range=10000, back=12000,
                       rpcs=['https://rpc.mainnet.chain.robinhood.com', 'https://rpc.nodeflare.app/robinhood/public']),
 }
@@ -1379,7 +1380,9 @@ def main():
     # fresh launches first: the new / trending lists feed both discovery and team mining. Done before the chain
     # scans so a slow pass can never skip them (it did, and mining silently collected nothing).
     t_disc = time.time() + 25
-    for chain in ['Solana', 'Robinhood', 'BSC', 'Base', 'Ethereum']:
+    dorder = ['Solana', 'Robinhood', 'BSC', 'Base', 'Ethereum']
+    dk = st.get('pass_n', 0) % len(dorder)                          # rotate: every chain gets new-launch lists
+    for chain in dorder[dk:] + dorder[:dk]:
         if time.time() > t_disc:
             break
         try:
@@ -1398,6 +1401,12 @@ def main():
                 scan_solana(list(watch.get('Solana', {})), st, newmoves, priority=proven.get('Solana', ()),
                             deadline=sol_deadline)
             elif chain in BLOCKSCOUT:
+                try:                                   # every watched ETH wallet, straight from the chain
+                    ew = watch.get(chain, {})
+                    ew = sorted(ew, key=lambda w: (all(g.startswith('RING:') for g in ew[w]), w))[:400]
+                    scan_evm_wide(chain, EVM[chain], [w.lower() for w in ew], st, newmoves)   # teams first, then dev farms
+                except Exception as e:
+                    ERRORS.append(f'{chain} wide: {type(e).__name__} {str(e)[:80]}')
                 scan_blockscout(chain, [w.lower() for w in watch.get(chain, {})], st, newmoves)
             elif chain in ('BSC', 'Base'):
                 try:

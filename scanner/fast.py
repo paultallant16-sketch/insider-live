@@ -21,7 +21,7 @@ MIN_USD = float(os.environ.get('FAST_MIN_USD', '50'))
 CYCLE = float(os.environ.get('FAST_CYCLE', '20'))
 MAX_AGE = 7 * 86400                      # pre-pump teams buy tokens up to days old; older than a week is not "new"
 PER_HOUR = 30                            # never more than this many fast alerts an hour
-EVM_FAST = ('Robinhood', 'BSC', 'Base')  # Ethereum (12 s blocks, no cheap wallet-only logs) stays on the slow loop
+EVM_FAST = ('Robinhood', 'BSC', 'Base', 'Ethereum')
 SOL = 'So11111111111111111111111111111111111111112'
 
 
