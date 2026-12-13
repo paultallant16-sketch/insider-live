@@ -24,10 +24,11 @@ TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'
 EVM = {
     'BSC':       dict(gt='bsc', block_s=0.45, max_range=2000, back=2400,
                       rpcs=['https://bsc-rpc.publicnode.com', 'https://bsc.drpc.org', 'https://binance.llamarpc.com'],
-                      wide=['https://1rpc.io/bnb', 'https://bsc.drpc.org'], wide_range=50),
+                      wide=['https://rpc-bsc.48.club', 'https://1rpc.io/bnb', 'https://bsc.drpc.org'], wide_range=50),
     'Base':      dict(gt='base', block_s=0.2, max_range=2000, back=900,
                       rpcs=['https://base-rpc.publicnode.com', 'https://mainnet.base.org', 'https://base.drpc.org'],
-                      wide=['https://1rpc.io/base', 'https://base.drpc.org'], wide_range=50),
+                      wide=['https://base.gateway.tenderly.co', 'https://gateway.tenderly.co/public/base',
+                            'https://base.drpc.org', 'https://1rpc.io/base'], wide_range=50),
     'Ethereum':  dict(gt='eth', block_s=12.0, max_range=500, back=150,
                       rpcs=['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://eth.llamarpc.com'],
                       wide=['https://rpc.flashbots.net'], wide_range=50),
@@ -35,7 +36,8 @@ EVM = {
                       rpcs=['https://rpc.mainnet.chain.robinhood.com', 'https://rpc.nodeflare.app/robinhood/public']),
 }
 SOL_RPCS = ['https://api.mainnet-beta.solana.com', 'https://solana-rpc.publicnode.com']
-SOL_RPCS_GAP = [('https://api.mainnet-beta.solana.com', 0.3), ('https://solana-rpc.publicnode.com', 0.12)]
+SOL_RPCS_GAP = [('https://solana-rpc.publicnode.com', 0.1), ('https://solana-rpc.publicnode.com', 0.1),
+                ('https://api.mainnet-beta.solana.com', 0.4)]   # publicnode took 20 calls/s in a live test (13 Dec)
 GT_NET = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'eth', 'Robinhood': 'robinhood'}
 # quote / base assets: a transfer of these is money moving, not a token pick
 BASE_SYMBOLS = {'WETH', 'ETH', 'WBNB', 'BNB', 'USDC', 'USDT', 'DAI', 'BUSD', 'FDUSD', 'USD1', 'USDE', 'TUSD',
@@ -79,10 +81,25 @@ def http(url, body=None, timeout=20):
         return json.loads(r.read().decode('utf-8'))
 
 
+QUOTA_MSG = ('usage limit', 'reached the usage', 'current plan', 'daily', 'upgrade', 'api key', 'apikey',
+             'unauthorized', 'authenticate', 'unusual', 'request limit reached', 'credits', 'quota')
+RESTING = {}            # url -> time it may be used again (daily / plan allowance spent)
+
+
 class RPC:
-    """JSON-RPC over a list of public endpoints; rotates on failure."""
+    """JSON-RPC over a list of public endpoints; rotates on failure. An endpoint whose daily allowance is spent
+    rests for 30 minutes instead of being retried (and is never mistaken for a block-range limit)."""
     def __init__(self, name, urls, gap=0.15):
         self.name, self.urls, self.i, self.gap, self.last = name, urls, 0, gap, 0.0
+
+    def _url(self):
+        now = time.time()
+        for k in range(len(self.urls)):
+            u = self.urls[(self.i + k) % len(self.urls)]
+            if RESTING.get(u, 0) <= now:
+                self.i += k
+                return u
+        return self.urls[self.i % len(self.urls)]
 
     def call(self, method, params, tries=4):
         err = None
@@ -90,13 +107,17 @@ class RPC:
             wait = self.gap - (time.time() - self.last)
             if wait > 0:
                 time.sleep(wait)
-            url = self.urls[self.i % len(self.urls)]
+            url = self._url()
             self.last = time.time()
             try:
                 r = http(url, {'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params})
                 if 'error' in r:
                     err = RuntimeError(str(r['error'])[:200])
                     msg = str(r['error']).lower()
+                    if any(q in msg for q in QUOTA_MSG):
+                        RESTING[url] = time.time() + 1800
+                        self.i += 1
+                        continue
                     if 'rate' in msg or 'traffic' in msg or 'capacity' in msg:
                         time.sleep(1.5 * (k + 1))
                         self.i += 1
@@ -369,9 +390,17 @@ def scan_evm_wide(chain, cfg, wallets, st, newmoves):
         e = min(head, b + step - 1)
         try:
             got = []
-            for i in range(0, len(tops), 10):           # public endpoints cap topics per filter
-                got += rpc.call('eth_getLogs', [{'fromBlock': hex(b), 'toBlock': hex(e),
-                                                 'topics': [TRANSFER, None, tops[i:i + 10]]}]) or []
+            tc = cur.get('wtc', 200)                     # wallets per filter; the good endpoints take 200+
+            try:
+                for i in range(0, len(tops), tc):
+                    got += rpc.call('eth_getLogs', [{'fromBlock': hex(b), 'toBlock': hex(e),
+                                                     'topics': [TRANSFER, None, tops[i:i + tc]]}]) or []
+            except Exception as ex2:
+                m2 = str(ex2).lower()
+                if tc > 10 and any(x in m2 for x in ('topic', 'address', 'search position', 'or-filter')):
+                    cur['wtc'] = 10                      # this endpoint set wants small filters
+                    continue
+                raise
             logs += got
             cur['wlast'] = e
             b = e + 1

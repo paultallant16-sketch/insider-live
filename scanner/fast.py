@@ -82,14 +82,17 @@ MAX_BEHIND = 900                                 # fell further behind than this
 MAX_WINDOWS = 10                                 # getLogs block windows per tick (catching up after an outage)
 # public endpoints that may also take wallet-only log filters; each is tested at start and used only if it passes
 EXTRA_EVM = {
-    'BSC': ['https://bsc.meowrpc.com', 'https://bsc-mainnet.public.blastapi.io', 'https://binance.llamarpc.com',
-            'https://bsc-rpc.publicnode.com'],
-    'Base': ['https://base.llamarpc.com', 'https://base.meowrpc.com', 'https://base-mainnet.public.blastapi.io',
-             'https://base-rpc.publicnode.com'],
+    'BSC': ['https://bsc-dataseed.bnbchain.org', 'https://bsc-dataseed1.defibit.io', 'https://bsc.meowrpc.com',
+            'https://bsc-mainnet.public.blastapi.io', 'https://binance.llamarpc.com', 'https://bsc-rpc.publicnode.com'],
+    'Base': ['https://gateway.tenderly.co/public/base', 'https://mainnet.base.org', 'https://base.meowrpc.com',
+             'https://base.llamarpc.com', 'https://base-rpc.publicnode.com'],
     'Ethereum': ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'],
     'Robinhood': [],
 }
 PROBE_EXTRA = _env('FAST_PROBE_EXTRA', '1') == '1'
+QUOTA_REST = float(_env('FAST_QUOTA_REST', '1800'))   # an endpoint whose daily allowance is spent rests this long
+TOPIC_TRY = int(_env('FAST_TOPICS', '200'))           # wallets per log filter to try first; learned per endpoint
+MAX_SUBCALLS = 4                                      # an endpoint needing more pieces than this is a last resort
 # coins that are money, not picks (also learned at runtime from the token cache by symbol)
 BASE_TOKENS = {
     'BSC': {'0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c', '0x55d398326f99059ff775485246999027b3197955',
@@ -104,8 +107,15 @@ BASE_TOKENS = {
 }
 
 # Solana
-SOL_WSS = [u.strip() for u in _env('SOL_WSS', 'wss://api.mainnet-beta.solana.com,wss://solana-rpc.publicnode.com')
-           .split(',') if u.strip()]
+# "url@N" = at most N connections to that endpoint (publicnode held 10 x 25 subscriptions in a live test on 13 Dec;
+# mainnet-beta often refuses the handshake from shared cloud IPs)
+SOL_WSS, WS_CONNS = [], {}
+for _kv in _env('SOL_WSS', 'wss://solana-rpc.publicnode.com@20,wss://api.mainnet-beta.solana.com@4').split(','):
+    _u, _, _n = _kv.strip().partition('@')
+    if _u:
+        SOL_WSS.append(_u)
+        if _n:
+            WS_CONNS[_u] = int(_n)
 SOL_WS_SUBS = int(_env('SOL_WS_SUBS', '25'))     # subscriptions per websocket connection
 SOL_WS_CONNS = int(_env('SOL_WS_CONNS', '4'))    # connections per websocket endpoint
 SOL_WS_SUB_RATE = float(_env('SOL_WS_SUB_RATE', '4'))   # subscribe requests / second per endpoint
@@ -195,6 +205,15 @@ class RateLimited(Exception):
     pass
 
 
+class QuotaErr(RateLimited):
+    """The endpoint's daily / plan allowance is spent (or it wants a key): rest it for a long time."""
+    pass
+
+
+QUOTA = ('usage limit', 'reached the usage', 'current plan', 'daily', 'upgrade', 'api key', 'apikey',
+         'unauthorized', 'authenticate', 'unusual', 'request limit reached', 'credits')
+
+
 class LimitErr(Exception):
     pass
 
@@ -273,8 +292,9 @@ def rpc_post(url, method, params, timeout=4.0):
     if r.get('error'):
         msg = str(r['error'])[:300]
         m = msg.lower()
-        if any(s in m for s in ('rate', 'traffic', 'capacity', 'too many requests', '429', 'credits', 'quota',
-                                'throttl')):
+        if any(s in m for s in QUOTA) or 'quota' in m:
+            raise QuotaErr(msg)
+        if any(s in m for s in ('rate', 'traffic', 'capacity', 'too many requests', '429', 'throttl')):
             raise RateLimited(msg)
         if any(s in m for s in TRANSIENT):
             raise RpcErr(msg)
@@ -300,7 +320,7 @@ class Pool:
         with self.lock:
             if any(e['url'] == url for e in self.eps):
                 return
-            self.eps.append(dict(url=url, until=0.0, pen=0, ok=0, bad=0,
+            self.eps.append(dict(url=url, until=0.0, pen=0, ok=0, bad=0, tcap=None, rcap=None,
                                  bucket=Bucket(rate, max(2.0, rate * 2)) if rate else None))
 
     def urls(self):
@@ -341,31 +361,50 @@ class Pool:
                                                     reserve=1.0 if low else 0.0):
                 last = RateLimited('local rate budget')
                 continue
-            to = timeout if not deadline else max(0.5, min(timeout, deadline - time.time()))
             try:
-                res = rpc_post(e['url'], method, params, to)
-                e['pen'] = 0
-                e['ok'] += 1
-                return res
+                return self.call_on(e, method, params, timeout, deadline)
             except RateLimited as ex:
-                e['pen'] += 1
-                e['bad'] += 1
-                e['until'] = time.time() + min(60, 1.5 * 2 ** (e['pen'] - 1))
-                if e['bucket']:
-                    e['bucket'].pause(1.0)
-                self.errs['rate'] += 1
                 last = ex
             except LimitErr:
-                self.errs['limit'] += 1
                 raise
             except RpcErr as ex:
-                e['bad'] += 1
-                self.errs['err'] += 1
                 last = ex
                 if any(f in str(ex) for f in fatal):
                     raise
-                e['until'] = time.time() + 0.5
         raise last or RpcErr(f'{self.name} {method}: no endpoint')
+
+    def call_on(self, e, method, params, timeout=4.0, deadline=None):
+        """One request to one endpoint, with its bookkeeping: back-off on rate limits, a long rest when its
+        daily / plan allowance is spent, a short rest on other errors."""
+        to = timeout if not deadline else max(0.5, min(timeout, deadline - time.time()))
+        try:
+            res = rpc_post(e['url'], method, params, to)
+            e['pen'] = 0
+            e['ok'] += 1
+            return res
+        except QuotaErr:
+            e['bad'] += 1
+            e['until'] = time.time() + QUOTA_REST
+            self.errs['quota'] += 1
+            QUIET(f'quota{e["url"]}', f'{self.name}: {urllib.parse.urlsplit(e["url"]).netloc} allowance spent, '
+                                      f'resting it {QUOTA_REST / 60:.0f} min')
+            raise
+        except RateLimited:
+            e['pen'] += 1
+            e['bad'] += 1
+            e['until'] = time.time() + min(60, 1.5 * 2 ** (e['pen'] - 1))
+            if e['bucket']:
+                e['bucket'].pause(1.0)
+            self.errs['rate'] += 1
+            raise
+        except LimitErr:
+            self.errs['limit'] += 1
+            raise
+        except RpcErr:
+            e['bad'] += 1
+            self.errs['err'] += 1
+            e['until'] = time.time() + 0.5
+            raise
 
 
 # ---------------------------------------------------------------- GeckoTerminal: same 30 calls/min, but bursts
@@ -571,7 +610,7 @@ class EvmFollower(threading.Thread):
         urls = list(cfg.get('wide') or cfg['rpcs'])
         self.pool = Pool(chain + ' logs', urls)
         self.txpool = Pool(chain + ' tx', list(dict.fromkeys(urls + list(cfg['rpcs']))))
-        self.def_topics = 10 if cfg.get('wide') else 60   # public endpoints cap topics per OR-filter
+        self.def_topics = TOPIC_TRY                       # tried first; each endpoint's own cap is learned
         self.def_range = cfg.get('wide_range', 50) if cfg.get('wide') else min(cfg['max_range'], 2000)
         self.reset_caps()
         self.base_iv = EVM_POLL.get(chain, 1.0)
@@ -587,6 +626,16 @@ class EvmFollower(threading.Thread):
 
     def reset_caps(self):
         self.topic_cap, self.range_cap = self.def_topics, self.def_range
+
+    def ep_caps(self, e):
+        return e['tcap'] or self.def_topics, e['rcap'] or self.def_range
+
+    def plan_caps(self):
+        """Chunk each tick for the most capable endpoint that is not resting; smaller ones split the work."""
+        now = time.time()
+        ok = [e for e in self.pool.eps if e['until'] <= now] or self.pool.eps
+        self.topic_cap = max(self.ep_caps(e)[0] for e in ok)
+        self.range_cap = max(self.ep_caps(e)[1] for e in ok)
 
     # ---- endpoint discovery
     def probe(self):
@@ -652,6 +701,7 @@ class EvmFollower(threading.Thread):
             self.cur = head - 1
         self.ticks += 1
         self.nscan += 1
+        self.plan_caps()
         ov = max(1, min(int(OVERLAP_S / bs) + 1, self.range_cap // 2))
         lo, hi = max(1, self.cur + 1 - ov), head
         wins = []
@@ -687,25 +737,62 @@ class EvmFollower(threading.Thread):
             self.emit(logs, set(w.lower() for w in ws), seen_at)
 
     def getlogs(self, b, e, chunk, deadline, prefer=None):
-        q = [{'fromBlock': hex(b), 'toBlock': hex(e), 'topics': [S.TRANSFER, None, chunk]}]
-        self.calls += 1
-        try:
-            return self.pool.call('eth_getLogs', q, timeout=5, deadline=deadline, prefer=prefer)
-        except LimitErr as ex:
-            # shrink from what THIS call used (chunks fail together; halving the shared cap each time would
-            # over-shrink it), or straight to the limit the endpoint named
-            m = str(ex).lower()
-            said = [int(x) for x in re.findall(r'(?:max(?:imum)?|limit(?: is)?|up to|only)\D{0,12}(\d+)', m)]
-            if 'topic' in m or 'address' in m or 'or-filter' in m:
-                cap = min([x for x in said if 0 < x < len(chunk)] or [max(1, len(chunk) // 2)])
-                self.topic_cap = max(1, min(self.topic_cap, cap))
-            else:
-                used = e - b + 1
-                cap = min([x for x in said if 1 < x < used] or [max(2, used // 2)])
-                self.range_cap = max(2, min(self.range_cap, cap))
-            QUIET(f'{self.chain}limit', f'{self.chain}: endpoint limit "{str(ex)[:80]}" -> '
-                                        f'{self.topic_cap} wallets x {self.range_cap} blocks per call')
-            raise
+        """One block window x one wallet chunk. Endpoints that take the whole piece in one call go first; one with
+        smaller limits splits it itself. A limit an endpoint names is remembered for that endpoint only, so one
+        strict endpoint can never shrink the calls sent to the others."""
+        pool = self.pool
+        n = len(pool.eps)
+        tried, last = set(), None
+        for k in range(2 * n + 1):
+            if STOP.is_set() or time.time() > deadline:
+                break
+            now = time.time()
+            ready = [x for x in pool.eps if x['url'] not in tried and x['until'] <= now]
+            if not ready:
+                ready = sorted((x for x in pool.eps if x['url'] not in tried), key=lambda x: x['until'])[:1]
+                if not ready:
+                    tried = set()
+                    continue
+                wait = ready[0]['until'] - now
+                if now + wait > deadline:
+                    break
+                time.sleep(min(wait, 3))
+
+            def pieces(x):
+                tc, rc = self.ep_caps(x)
+                return -(-len(chunk) // tc) * -(-(e - b + 1) // rc)
+            fit = [x for x in ready if pieces(x) <= MAX_SUBCALLS] or ready
+            start = (prefer or 0) + k
+            ep = sorted(fit, key=pieces)[0] if k else fit[start % len(fit)]
+            tried.add(ep['url'])
+            tc, rc = self.ep_caps(ep)
+            out = []
+            try:
+                for bb in range(b, e + 1, rc):
+                    ee = min(e, bb + rc - 1)
+                    for i in range(0, len(chunk), tc):
+                        q = [{'fromBlock': hex(bb), 'toBlock': hex(ee), 'topics': [S.TRANSFER, None, chunk[i:i + tc]]}]
+                        self.calls += 1
+                        if ep['bucket'] and not ep['bucket'].take(timeout=max(0.2, deadline - time.time())):
+                            raise RateLimited('local rate budget')
+                        out += pool.call_on(ep, 'eth_getLogs', q, timeout=5, deadline=deadline) or []
+                return out
+            except LimitErr as ex:
+                m = str(ex).lower()
+                said = [int(x) for x in re.findall(r'(?:max(?:imum)?|limit(?: is)?|up to|only)\D{0,12}(\d+)', m)]
+                if 'topic' in m or 'address' in m or 'or-filter' in m or 'search position' in m:
+                    cap = min([x for x in said if 0 < x < tc] or [max(1, tc // 2)])
+                    ep['tcap'] = max(1, cap)
+                else:
+                    cap = min([x for x in said if 1 < x < rc] or [max(2, rc // 2)])
+                    ep['rcap'] = max(2, cap)
+                QUIET(f'{self.chain}limit{ep["url"]}', f'{self.chain}: {urllib.parse.urlsplit(ep["url"]).netloc} '
+                      f'limit "{str(ex)[:70]}" -> {ep["tcap"] or tc} wallets x {ep["rcap"] or rc} blocks there')
+                tried.discard(ep['url'])                      # it may still take the piece in smaller calls
+                last = ex
+            except (RateLimited, RpcErr) as ex:
+                last = ex
+        raise last or RpcErr(f'{self.chain} getLogs: no endpoint')
 
     def block_time(self, bn):
         t = self.btime.get(bn)
@@ -751,9 +838,12 @@ class EvmFollower(threading.Thread):
 
     def status(self):
         behind = f"{int((self.head - self.cur) * self.cfg['block_s'])}s" if self.head and self.cur else '?'
-        eps = ', '.join(f"{urllib.parse.urlsplit(e['url']).netloc} {e['ok']}/{e['bad']}" for e in self.pool.eps)
+        eps = ', '.join(f"{urllib.parse.urlsplit(e['url']).netloc} {e['ok']}/{e['bad']}"
+                        f"{' (resting)' if e['until'] > time.time() + 60 else ''}"
+                        f"{' caps %sx%s' % (e['tcap'] or '-', e['rcap'] or '-') if (e['tcap'] or e['rcap']) else ''}"
+                        for e in self.pool.eps)
         s = (f'{self.chain}: {len(self.targets.wallets(self.chain))} wallets, behind {behind}, every {self.iv:.1f}s, '
-             f'{self.ticks} ticks, {self.calls} getLogs, {self.topic_cap} wallets x {self.range_cap} blocks per call, '
+             f'{self.ticks} ticks, {self.calls} getLogs, up to {self.topic_cap} wallets x {self.range_cap} blocks per call, '
              f'errors {dict(self.pool.errs)}, endpoints ok/bad: {eps}')
         self.ticks = self.calls = 0
         self.pool.errs.clear()
@@ -1118,10 +1208,11 @@ class SolWS:
             c = next((c for c in self.conns if len(c.want) < SOL_WS_SUBS), None)
             if c is None:
                 per = collections.Counter(x.url for x in self.conns)
-                url = min(self.urls, key=lambda u: (per[u], self.urls.index(u)))
-                if per[url] >= SOL_WS_CONNS:
+                room = [u for u in self.urls if per[u] < WS_CONNS.get(u, SOL_WS_CONNS)]
+                if not room:
                     self.overflow.add(w)                  # no room: this wallet is polled every CYCLE seconds
                     continue
+                url = min(room, key=lambda u: (per[u] / WS_CONNS.get(u, SOL_WS_CONNS), self.urls.index(u)))
                 c = SolConn(self, url, len(self.conns))
                 self.conns.append(c)
                 new.append(c)
