@@ -32,6 +32,10 @@ jobs:
           FAST_CHECK_TIMEOUT: '3'     # alert "checks pending" rather than wait longer for token / holder checks
           FAST_EVM_POLL: 'Robinhood=1,BSC=1,Base=1,Ethereum=2'
           FAST_STATS_EVERY: '600'     # latency summary (median / p90 per chain) every 10 minutes
+          SOL_WSS: 'wss://solana-rpc.publicnode.com@20,wss://api.mainnet-beta.solana.com@4'   # ~600 live Solana wallets
+          SOL_HTTP_RPCS: 'https://solana-rpc.publicnode.com@12,https://api.mainnet-beta.solana.com@3'
+          FAST_TOPICS: '200'          # wallets per log filter (BSC 48.club / Base tenderly take 500 in tests)
+          FAST_QUOTA_REST: '1800'     # an endpoint whose daily allowance is spent rests 30 min
           PYTHONUNBUFFERED: '1'
         run: python scanner/fast.py
       - name: Start the next run straight away (GitHub's schedule can be hours late)
