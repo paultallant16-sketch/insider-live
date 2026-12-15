@@ -122,6 +122,13 @@ class RPC:
                         time.sleep(1.5 * (k + 1))
                         self.i += 1
                         continue
+                    if 'blocks are served' in msg:
+                        self.i += 1
+                        raise err          # wide scan jumps forward
+                    if 'limit exceeded' in msg and not any(s in msg for s in ('range', 'block', 'result', 'topic')):
+                        time.sleep(1.5 * (k + 1))      # -32005 'limit exceeded' is a rate limit
+                        self.i += 1
+                        continue
                     if any(s in msg for s in ('range', 'limit', 'too many', 'exceed', 'large')):
                         raise err          # caller shrinks the range
                     self.i += 1
@@ -383,14 +390,14 @@ def scan_evm_wide(chain, cfg, wallets, st, newmoves):
     wset = set(wl)
     tops = [topic(w) for w in wl]
     step = cfg.get('wide_range', 50)
-    logs, fails = [], 0
+    logs, fails, tc = [], 0, 200
+    cur.pop('wtc', None)                             # learned per run, never persisted
     b = start
     t_end = time.time() + max(12, 0.45 * (SLICE[0] - time.time()))        # wide scan: under half the chain's share
     while b <= head and left() > SCAN_RESERVE / 2 and time.time() < t_end and fails < 4:
         e = min(head, b + step - 1)
         try:
             got = []
-            tc = cur.get('wtc', 200)                     # wallets per filter; the good endpoints take 200+
             try:
                 for i in range(0, len(tops), tc):
                     got += rpc.call('eth_getLogs', [{'fromBlock': hex(b), 'toBlock': hex(e),
@@ -398,7 +405,7 @@ def scan_evm_wide(chain, cfg, wallets, st, newmoves):
             except Exception as ex2:
                 m2 = str(ex2).lower()
                 if tc > 10 and any(x in m2 for x in ('topic', 'address', 'search position', 'or-filter')):
-                    cur['wtc'] = 10                      # this endpoint set wants small filters
+                    tc = 10                              # this endpoint set wants small filters
                     continue
                 raise
             logs += got

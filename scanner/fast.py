@@ -132,7 +132,7 @@ for _kv in _env('SOL_WSS', 'wss://solana-rpc.publicnode.com@20,wss://api.mainnet
     if _u:
         SOL_WSS.append(_u)
         if _n:
-            WS_CONNS[_u] = int(_n)
+            WS_CONNS[_u] = int(_n) if _n.isdigit() else SOL_WS_CONNS
 SOL_WS_SUBS = int(_env('SOL_WS_SUBS', '25'))     # subscriptions per websocket connection
 SOL_WS_CONNS = int(_env('SOL_WS_CONNS', '4'))    # connections per websocket endpoint
 SOL_WS_SUB_RATE = float(_env('SOL_WS_SUB_RATE', '4'))   # subscribe requests / second per endpoint
@@ -311,7 +311,8 @@ def rpc_post(url, method, params, timeout=4.0):
         m = msg.lower()
         if any(s in m for s in QUOTA) or 'quota' in m:
             raise QuotaErr(msg)
-        if any(s in m for s in ('rate', 'traffic', 'capacity', 'too many requests', '429', 'throttl')):
+        if any(s in m for s in ('rate', 'traffic', 'capacity', 'too many requests', '429', 'throttl')) or \
+                ('limit exceeded' in m and not any(s in m for s in ('range', 'block', 'result', 'topic', 'address'))):
             raise RateLimited(msg)
         if any(s in m for s in TRANSIENT):
             raise RpcErr(msg)
@@ -643,6 +644,8 @@ class EvmFollower(threading.Thread):
 
     def reset_caps(self):
         self.topic_cap, self.range_cap = self.def_topics, self.def_range
+        for e in self.pool.eps:                           # relearn every reload: one bad minute must not last 5 h
+            e['tcap'] = e['rcap'] = None
 
     def ep_caps(self, e):
         return e['tcap'] or self.def_topics, e['rcap'] or self.def_range
@@ -650,13 +653,13 @@ class EvmFollower(threading.Thread):
     def plan_caps(self):
         """Chunk each tick for the most capable endpoint that is not resting; smaller ones split the work."""
         now = time.time()
-        ok = [e for e in self.pool.eps if e['until'] <= now] or self.pool.eps
+        ok = [e for e in self.pool.eps if e['until'] <= now + 60] or self.pool.eps   # ignore short 429 back-offs
         self.topic_cap = max(self.ep_caps(e)[0] for e in ok)
         self.range_cap = max(self.ep_caps(e)[1] for e in ok)
 
     # ---- endpoint discovery
     def probe(self):
-        tops = [S.topic(w) for w in self.targets.wallets(self.chain)][:self.topic_cap]
+        tops = [S.topic(w) for w in self.targets.wallets(self.chain)][:10]   # small: caps are learned later
         try:
             best = int(self.pool.call('eth_blockNumber', [], timeout=4), 16)
         except Exception:
@@ -788,6 +791,8 @@ class EvmFollower(threading.Thread):
                 for bb in range(b, e + 1, rc):
                     ee = min(e, bb + rc - 1)
                     for i in range(0, len(chunk), tc):
+                        if time.time() > deadline:
+                            raise RpcErr('deadline passed mid-piece')
                         q = [{'fromBlock': hex(bb), 'toBlock': hex(ee), 'topics': [S.TRANSFER, None, chunk[i:i + tc]]}]
                         self.calls += 1
                         if ep['bucket'] and not ep['bucket'].take(timeout=max(0.2, deadline - time.time())):
@@ -1237,7 +1242,7 @@ class SolWS:
                 if not room:
                     self.overflow.add(w)                  # no room: this wallet is polled every CYCLE seconds
                     continue
-                url = min(room, key=lambda u: (per[u] / WS_CONNS.get(u, SOL_WS_CONNS), self.urls.index(u)))
+                url = room[0]                             # fill endpoints in the order listed (publicnode first)
                 c = SolConn(self, url, len(self.conns))
                 self.conns.append(c)
                 new.append(c)
@@ -1285,6 +1290,8 @@ class Pipeline:
         self.klocks = collections.defaultdict(threading.Lock)
         self.followers = {}            # chain -> EvmFollower (for its endpoint pools)
         self.alerts = []               # what went out (tests read this)
+        self.held = set()              # (chain, ca) with a late check running
+        self.late_ex = ThreadPoolExecutor(max_workers=6, thread_name_prefix='late')
         self.sol_px = None
         self.sol_px_at = 0.0
 
@@ -1516,7 +1523,12 @@ class Pipeline:
         for m in allm:
             teams += [g for g in m.get('gids', []) if g not in teams]
         if pending:                                      # never push an unchecked token: finish the checks first
-            self.io.submit(self.late_check, chain, ca, sym, f_info, f_safe, total, allm, teams, a.t0)
+            with self.lock:
+                if a.key in self.held:
+                    log(f'{chain} {sym} ({ca[:10]}..): checks already being retried, buy ${total:,.0f} not re-queued')
+                    return
+                self.held.add(a.key)
+            self.late_ex.submit(self.late_check, chain, ca, sym, f_info, f_safe, total, allm, teams, a.t0)
             log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy, checks pending ({", ".join(pending)}); '
                 f'holding the alert up to {LATE_WAIT:.0f}s')
             return
@@ -1526,7 +1538,16 @@ class Pipeline:
             return
         self.alert(chain, ca, info or {}, sym, total, allm, teams, True, why, [], created)
 
-    def late_check(self, chain, ca, sym, f_info, f_safe, total, allm, teams, t0):
+    def late_check(self, *a):
+        try:
+            self._late_check(*a)
+        except Exception as e:
+            QUIET('latecheck', 'late check', type(e).__name__, str(e)[:80])
+        finally:
+            with self.lock:
+                self.held.discard((a[0], a[1]))
+
+    def _late_check(self, chain, ca, sym, f_info, f_safe, total, allm, teams, t0):
         """Checks that were not back in CHECK_TIMEOUT: keep trying (new tokens take a minute or two to be indexed);
         alert only if every check comes back clean, otherwise drop it quietly."""
         k = f'{chain}|{ca}'
@@ -1535,17 +1556,18 @@ class Pipeline:
         info = (f_info.result() if f_info.done() and not f_info.exception() else None)
         sf = (f_safe.result() if f_safe.done() and not f_safe.exception() else None)
         while (not info or not sf) and time.time() < deadline and not STOP.is_set():
-            STOP.wait(20)
+            STOP.wait(30)
             try:
                 if not info:
                     info = self.token_info(chain, ca, max_age=0)
-                if not sf:
+                if info and not sf:                      # GeckoTerminal has no holder data before it lists the token
                     sf = self.safety(chain, ca)
             except Exception as e:
                 QUIET('latecheck', 'late check', type(e).__name__, str(e)[:80])
         if not info or not sf:
             log(f'{chain} {sym} ({ca[:10]}..): checks never came back in {LATE_WAIT:.0f}s, not alerted')
             return
+        info = self.token_info(chain, ca, max_age=30) or info   # decide on fresh liquidity, not the first look
         sym = info.get('sym') or sym
         if sf.get('honeypot') is True or (info.get('created') and time.time() - info['created'] > MAX_AGE) \
                 or sym.upper() in S.BASE_SYMBOLS or 'USD' in sym.upper() or is_lp(sym):
