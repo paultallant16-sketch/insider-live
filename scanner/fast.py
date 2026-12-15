@@ -71,12 +71,14 @@ COOLDOWN = 3 * 3600                      # one alert per token per 3 hours
 LATE_WAIT = float(_env('FAST_LATE_WAIT', '120'))   # checks not back in CHECK_TIMEOUT: keep checking this long, then drop
 
 
-def blockers(why):
+def blockers(why, chain=''):
     """Problems that stop a phone alert. In 2 days of alerts (13-15 Dec) tokens with liquidity under $10K reached 2x
     9% of the time (Robinhood 8%, 186 alerts) against 50% for clean ones, so those are no longer pushed. Only a
     moderate holder concentration is still sent, with a warning."""
     hard = []
     for w in why:
+        if w == 'liquidity unknown' and chain == 'Robinhood':
+            continue                       # audit 15 Dec: on Robinhood 41% of these reached 2x, 5% died
         m = re.match(r'top 10 wallets hold (\d+)%', w)
         if m and int(m.group(1)) <= 90:
             continue
@@ -523,6 +525,14 @@ def load_targets():
     good = {g['id'] for g in groups if g.get('kind') not in ('kol', 'ring') and not g.get('flag')
             and (g['grade'] in ('Elite', 'Strong', 'Tested') or g.get('legit'))}
     gmap = {g['id']: g for g in groups}
+    try:                                                # flags.txt 'team' lines also stop auto-found teams
+        with open(os.path.join(S.DATA, 'flags.txt'), encoding='utf-8') as f:
+            for line in f:
+                q = line.split('|')
+                if q[0] == 'team' and len(q) >= 3:
+                    good.discard(q[1].strip())
+    except Exception:
+        pass
     try:
         live = {g['id']: g for g in S.load(os.path.join(S.OUT, 'groups.json'), {}).get('rows', [])}
     except Exception:
@@ -1532,7 +1542,7 @@ class Pipeline:
             log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy, checks pending ({", ".join(pending)}); '
                 f'holding the alert up to {LATE_WAIT:.0f}s')
             return
-        hard = blockers(why)
+        hard = blockers(why, chain)
         if hard:
             log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy NOT alerted: {"; ".join(hard)}')
             return
@@ -1574,7 +1584,7 @@ class Pipeline:
             log(f'{chain} {sym}: late checks failed (honeypot / old / base coin), not alerted')
             return
         ok, why = S.tradable(info, sf, key=k)
-        hard = blockers(why)
+        hard = blockers(why, chain)
         if hard:
             log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy NOT alerted after checks: {"; ".join(hard)}')
             return
