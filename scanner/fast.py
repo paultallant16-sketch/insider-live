@@ -1108,7 +1108,11 @@ class SolConn(threading.Thread):
         self.failed.clear()
         catch = True
         last_ping, ping_ev, ping_at = time.time(), None, 0.0
+        last_rx, retry_at = time.time(), time.time() + 60
         while not STOP.is_set():
+            if self.failed and time.time() > retry_at:     # refused subscriptions: ask again every minute
+                self.failed.clear()
+                retry_at = time.time() + 60
             self.sync(ws)
             want = self.want
             if catch and not any(p[1] == 'sub' for p in self.pending.values()) and \
@@ -1121,6 +1125,7 @@ class SolConn(threading.Thread):
                 raw = None
             if raw is not None:
                 self.msgs += 1
+                last_rx = time.time()
                 try:
                     self.handle(json.loads(raw))
                 except Exception as e:
@@ -1129,7 +1134,10 @@ class SolConn(threading.Thread):
             if ping_ev is not None and ping_ev.is_set():
                 ping_ev = None
             if ping_ev is not None and now - ping_at > 15:
-                raise ConnectionError('no pong in 15 s')
+                if now - last_rx > 90:                    # no pong and nothing else heard for 90 s: dead
+                    raise ConnectionError('no pong in 15 s and no message in 90 s')
+                ping_ev = None                            # some endpoints (publicnode) skip pongs under load
+                last_ping = now
             if ping_ev is None and now - last_ping > 20:
                 last_ping, ping_at = now, now
                 ping_ev = ws.ping()
