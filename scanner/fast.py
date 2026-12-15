@@ -68,6 +68,23 @@ GIT_PULL = _env('FAST_GIT_PULL', '1') == '1'
 MAX_AGE = 7 * 86400                      # pre-pump teams buy tokens up to days old; older than a week is not "new"
 PER_HOUR = 30                            # never more than this many fast alerts an hour
 COOLDOWN = 3 * 3600                      # one alert per token per 3 hours
+LATE_WAIT = float(_env('FAST_LATE_WAIT', '120'))   # checks not back in CHECK_TIMEOUT: keep checking this long, then drop
+
+
+def blockers(why):
+    """Problems that stop a phone alert. In 2 days of alerts (13-15 Dec) tokens with liquidity under $10K reached 2x
+    9% of the time (Robinhood 8%, 186 alerts) against 50% for clean ones, so those are no longer pushed. Only a
+    moderate holder concentration is still sent, with a warning."""
+    hard = []
+    for w in why:
+        m = re.match(r'top 10 wallets hold (\d+)%', w)
+        if m and int(m.group(1)) <= 90:
+            continue
+        m = re.match(r'only (\d+) holders', w)
+        if m and int(m.group(1)) >= 50:
+            continue
+        hard.append(w)
+    return hard
 MAX_LATE = 900                           # a buy found more than 15 min late is not worth a "fast" alert
 EVM_FAST = ('Robinhood', 'BSC', 'Base', 'Ethereum')
 SOL = 'So11111111111111111111111111111111111111112'
@@ -1490,9 +1507,49 @@ class Pipeline:
         teams = []
         for m in allm:
             teams += [g for g in m.get('gids', []) if g not in teams]
-        sent = self.alert(chain, ca, info or {}, sym, total, allm, teams, ok and not pending, why, pending, created)
-        if sent and pending:
-            self.io.submit(self.followup, chain, ca, sym, f_info, f_safe)
+        if pending:                                      # never push an unchecked token: finish the checks first
+            self.io.submit(self.late_check, chain, ca, sym, f_info, f_safe, total, allm, teams, a.t0)
+            log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy, checks pending ({", ".join(pending)}); '
+                f'holding the alert up to {LATE_WAIT:.0f}s')
+            return
+        hard = blockers(why)
+        if hard:
+            log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy NOT alerted: {"; ".join(hard)}')
+            return
+        self.alert(chain, ca, info or {}, sym, total, allm, teams, True, why, [], created)
+
+    def late_check(self, chain, ca, sym, f_info, f_safe, total, allm, teams, t0):
+        """Checks that were not back in CHECK_TIMEOUT: keep trying (new tokens take a minute or two to be indexed);
+        alert only if every check comes back clean, otherwise drop it quietly."""
+        k = f'{chain}|{ca}'
+        deadline = t0 + LATE_WAIT
+        fwait([f for f in (f_info, f_safe) if f], timeout=max(0.0, min(30.0, deadline - time.time())))
+        info = (f_info.result() if f_info.done() and not f_info.exception() else None)
+        sf = (f_safe.result() if f_safe.done() and not f_safe.exception() else None)
+        while (not info or not sf) and time.time() < deadline and not STOP.is_set():
+            STOP.wait(20)
+            try:
+                if not info:
+                    info = self.token_info(chain, ca, max_age=0)
+                if not sf:
+                    sf = self.safety(chain, ca)
+            except Exception as e:
+                QUIET('latecheck', 'late check', type(e).__name__, str(e)[:80])
+        if not info or not sf:
+            log(f'{chain} {sym} ({ca[:10]}..): checks never came back in {LATE_WAIT:.0f}s, not alerted')
+            return
+        sym = info.get('sym') or sym
+        if sf.get('honeypot') is True or (info.get('created') and time.time() - info['created'] > MAX_AGE) \
+                or sym.upper() in S.BASE_SYMBOLS or 'USD' in sym.upper() or is_lp(sym):
+            log(f'{chain} {sym}: late checks failed (honeypot / old / base coin), not alerted')
+            return
+        ok, why = S.tradable(info, sf, key=k)
+        hard = blockers(why)
+        if hard:
+            log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy NOT alerted after checks: {"; ".join(hard)}')
+            return
+        self.alert(chain, ca, info, sym, total, allm, teams, True, why, [], info.get('created'),
+                   note=f' Held {time.time() - t0:.0f}s until the safety checks passed.')
 
     def followup(self, chain, ca, sym, f_info, f_safe):
         """A check that was still pending when the alert went out: warn if it turns out to be a honeypot."""
@@ -1514,7 +1571,7 @@ class Pipeline:
                       f"The team-buy alert for {sym} went out with checks pending. Result: {'; '.join(bad)}. Do not buy.",
                       ca, chain, priority=4, tags=['warning'])
 
-    def alert(self, chain, ca, info, sym, total, moves, teams, ok, why, pending, created):
+    def alert(self, chain, ca, info, sym, total, moves, teams, ok, why, pending, created, note=''):
         now = time.time()
         with self.alock:
             if now - self.sent.get((chain, ca), 0) < COOLDOWN:
@@ -1547,10 +1604,10 @@ class Pipeline:
         pend_txt = (f" CHECKS PENDING ({', '.join(pending)} not back within {CHECK_TIMEOUT:.0f}s) - verify before buying."
                     if pending else '')
         mc_txt = f"MC ${mc:,.0f}, liq ${liq:,.0f}" if info else 'MC unknown (not indexed yet)'
-        risk = '' if ok or not why else ' ⚠ ' + '; '.join(why[:2])
+        risk = (' ⚠ ' + '; '.join(why[:2])) if why else ''
         body = (f"{', '.join(names)} bought ${total:,.0f} ({len(wallets)} wallet{'s' if len(wallets) > 1 else ''}) "
                 f"of {sym} on {chain}. {mc_txt}{', ' + age_txt if age_txt else ''}. "
-                f"Seen {late}s after the buy.{woke_txt}{pend_txt}{risk}")
+                f"Seen {late}s after the buy.{note}{woke_txt}{pend_txt}{risk}")
         title = f"⚡ TEAM BUY {sym} ({chain})" + (' ⏰ WOKE UP' if woke else '')
         if not self.send(title, body, ca, chain, priority=4 if ok and not pending else 3,
                          tags=['zap'] + (['alarm_clock'] if woke else [])):

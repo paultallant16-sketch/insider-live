@@ -405,6 +405,11 @@ def scan_evm_wide(chain, cfg, wallets, st, newmoves):
             cur['wlast'] = e
             b = e + 1
         except Exception as ex:
+            m3 = re.search(r'latest (\d+) blocks', str(ex))
+            if m3 and b < head - int(m3.group(1)) + 5:    # endpoint only keeps recent blocks: the live watcher
+                b = head - int(m3.group(1)) + 5           # covers the gap, so start where it can still answer
+                cur['wlast'] = b - 1
+                continue
             fails += 1
             if fails == 1:
                 ERRORS.append(f'{chain} wide getLogs: {str(ex)[:90]}')
