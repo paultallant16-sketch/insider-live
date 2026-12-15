@@ -1362,3 +1362,11 @@ ring|Robinhood|0xea15e4daaf9b0c12fa1fd9afd4e888c9ce2b89fd|member|SLOP transfer d
 ring|Robinhood|0xe46c045462265247be8e375695cd6aea874b8c86|member|SN:grp-c02-bundle|linked to this ring in the HumanTracer export (direct wallet link, Dec 13)
 ring|Robinhood|0x51115025fae52742da71eea3be04d5dcd05f2850|member|SN:grp-c02-bundle|linked to this ring in the HumanTracer export (direct wallet link, Dec 13)
 ring|Robinhood|0xab741638ca238f49000fafc238991783e54ba20f|member|SN:grp-c02-bundle|linked to this ring in the HumanTracer export (direct wallet link, Dec 13)
+# Dec 15 audit: teams whose alerted tokens mostly die, or that share wallets with dump crews
+team|EB:B-T02|Alerted tokens often die|Audit 15 Dec: 11 of 27 alerted tokens fell below 20% of alert MC; in 5 of 9 passed-filter deaths; copy-trade median -57%
+team|SN:F05|Alerted tokens often die|Audit 15 Dec: 14 of 42 alerted tokens fell below 20% of alert MC; triggered 4 passed-filter deaths
+team|AUTO:e16fda|Alerted tokens often die|Audit 15 Dec: 4 of 12 alerted tokens died
+team|R8:R80-S15|Followers lose|Audit 15 Dec: copy-trade median -85%
+team|AUTO:7a9332|Alerted tokens almost always die|Audit 15 Dec: 34 of 37 alerted tokens died; its 56,585x best hit is a pricing error
+team|PR:PR_N25|Leader is a dump-ring wallet|Audit 15 Dec: leader is a SHOGGOTH ring wallet (flags.txt ring)
+team|PR:PR_N05|Shares a wallet with a team that sells into KOL buyers|Audit 15 Dec: shares a wallet with XR:LR_T04 (flagged: sells into KOL buyers)
