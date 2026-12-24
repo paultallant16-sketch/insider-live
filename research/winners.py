@@ -10,7 +10,10 @@ T0 = time.time()
 BUDGET = float(os.environ.get('BUDGET_S', 5 * 3600))
 NOW = int(time.time())
 DAYS = 32
-NETS = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'eth', 'Robinhood': 'robinhood'}
+NETS_ALL = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'eth', 'Robinhood': 'robinhood'}
+ONLY = os.environ.get('CHAIN')
+NETS = {k: v for k, v in NETS_ALL.items() if not ONLY or k == ONLY}
+DS_CHAIN = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'ethereum', 'Robinhood': 'robinhood'}
 EVM = {'BSC': ['https://bsc-rpc.publicnode.com', 'https://rpc-bsc.48.club', 'https://bsc.drpc.org'],
        'Base': ['https://base-rpc.publicnode.com', 'https://base.gateway.tenderly.co', 'https://mainnet.base.org'],
        'Ethereum': ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'],
@@ -97,15 +100,75 @@ def ts_of(s):
         return None
 
 
+class DS:
+    base = 'https://api.dexscreener.com'
+    last = 0.0
+    lock = threading.Lock()
+
+    @classmethod
+    def get(cls, path):
+        for k in range(4):
+            with cls.lock:
+                w = 0.25 - (time.time() - cls.last)
+                if w > 0:
+                    time.sleep(w)
+                cls.last = time.time()
+            DIAG['ds_calls'] = DIAG.get('ds_calls', 0) + 1
+            try:
+                return http(cls.base + path)
+            except urllib.error.HTTPError as e:
+                if e.code == 429:
+                    time.sleep(10 * (k + 1))
+                    continue
+                err(f'ds {e.code} {path[:70]}')
+                return None
+            except Exception as e:
+                err(f'ds {type(e).__name__} {path[:70]}')
+                time.sleep(2)
+        return None
+
+
+def ds_tokens(chain, cas):
+    """Current state of up to thousands of tokens, 30 per call: best pair by liquidity, price, fdv, socials."""
+    out = {}
+    dch = DS_CHAIN[chain]
+    for i in range(0, len(cas), 30):
+        r = DS.get(f'/latest/dex/tokens/{",".join(cas[i:i + 30])}')
+        for p in (r or {}).get('pairs') or []:
+            if p.get('chainId') != dch:
+                continue
+            ca = ((p.get('baseToken') or {}).get('address') or '')
+            ca = ca if chain == 'Solana' else ca.lower()
+            if ca not in cas and ca.lower() not in [c.lower() for c in cas[i:i + 30]]:
+                continue
+            liq = f((p.get('liquidity') or {}).get('usd')) or 0
+            cur = out.get(ca)
+            info = p.get('info') or {}
+            row = dict(pair=p.get('pairAddress'), dex=p.get('dexId'), price=f(p.get('priceUsd')), fdv=f(p.get('fdv')),
+                       mc=f(p.get('marketCap')), liq=liq, vol24=f((p.get('volume') or {}).get('h24')),
+                       created=int(p['pairCreatedAt'] / 1000) if p.get('pairCreatedAt') else None,
+                       sym=((p.get('baseToken') or {}).get('symbol') or '?')[:24],
+                       socials=len(info.get('socials') or []), websites=len(info.get('websites') or []),
+                       txns24=sum(((p.get('txns') or {}).get('h24') or {}).values()) if isinstance((p.get('txns') or {}).get('h24'), dict) else None)
+            if not cur or liq > (cur.get('liq') or 0):
+                if cur:
+                    row['created'] = min(x for x in [row.get('created'), cur.get('created')] if x) if (row.get('created') or cur.get('created')) else None
+                out[ca] = row
+            elif row.get('created') and (not cur.get('created') or row['created'] < cur['created']):
+                cur['created'] = row['created']
+    return out
+
+
 # ---------------- stage 1: universe ----------------
 def universe(ours):
     DIAG['stage'] = 'universe'
     pools = {}          # (chain, ca) -> list of pool dicts
     lists = []
     for p in range(1, 11):
-        lists += [f'pools?sort=h24_volume_usd_desc&page={p}', f'pools?sort=h24_tx_count_desc&page={p}', f'new_pools?page={p}']
-    for p in range(1, 6):
-        lists += [f'trending_pools?duration=24h&page={p}', f'trending_pools?duration=6h&page={p}']
+        lists += [f'pools?sort=h24_volume_usd_desc&page={p}']
+    for p in range(1, 4):
+        lists += [f'trending_pools?duration=24h&page={p}', f'trending_pools?duration=6h&page={p}',
+                  f'pools?sort=h24_tx_count_desc&page={p}', f'new_pools?page={p}']
     for chain, net in NETS.items():
         for path in lists:
             r = GT.get(f'/networks/{net}/{path}')
@@ -126,23 +189,25 @@ def universe(ours):
                                                               vol24=f((a.get('volume_usd') or {}).get('h24'))))
         DIAG[f'universe_{chain}'] = sum(1 for k in pools if k[0] == chain)
         save('diag.json', DIAG)
-    # our own tokens (alerted / seen by the watcher) by chain, current state via the multi-token endpoint
-    for chain, net in NETS.items():
+    # our own tokens that went past $500K at some point: current state from DexScreener (cheap), not GeckoTerminal
+    for chain in NETS:
         cas = [ca for (c, ca) in ours if c == chain and (c, ca) not in pools]
-        for i in range(0, len(cas), 30):
-            if left() < BUDGET * 0.75:
-                break
-            r = GT.get(f'/networks/{net}/tokens/multi/{",".join(cas[i:i + 30])}?include=top_pools')
-            for t in (r or {}).get('data', []):
-                a = t.get('attributes', {})
-                ca = a.get('address') or ''
-                if chain != 'Solana':
-                    ca = ca.lower()
-                tp = [p['id'].split('_', 1)[1] for p in ((t.get('relationships', {}).get('top_pools') or {}).get('data') or [])]
-                pools[(chain, ca)] = [dict(pool=tp[0] if tp else None, created=None, fdv=f(a.get('fdv_usd')),
-                                           mc=f(a.get('market_cap_usd')), liq=f(a.get('total_reserve_in_usd')),
-                                           sym=(a.get('symbol') or '?')[:24], vol24=f((a.get('volume_usd') or {}).get('h24')),
-                                           ours=True)]
+        for ca, m in ds_tokens(chain, cas).items():
+            pools[(chain, ca)] = [dict(pool=m.get('pair'), created=m.get('created'), fdv=m.get('fdv'), mc=m.get('mc'),
+                                       liq=m.get('liq'), sym=m.get('sym'), vol24=m.get('vol24'), ours=True)]
+    # DexScreener boosted / profiled tokens (what traders were being shown)
+    for path in ('/token-boosts/top/v1', '/token-boosts/latest/v1', '/token-profiles/latest/v1'):
+        try:
+            r = DS.get(path)
+        except Exception:
+            r = None
+        for x in r or []:
+            ch = next((k for k, v in DS_CHAIN.items() if v == x.get('chainId')), None)
+            if ch in NETS:
+                ca = x.get('tokenAddress') or ''
+                ca = ca if ch == 'Solana' else ca.lower()
+                if ca and (ch, ca) not in pools:
+                    pools[(ch, ca)] = [dict(pool=None, created=None, fdv=None, mc=None, liq=None, sym='?', vol24=None, ds=True)]
     return pools
 
 
@@ -192,12 +257,22 @@ def stage_candles(pools, ours_mc):
     for _, chain, ca in cand:
         by.setdefault(chain, []).append(ca)
     for chain, cas in by.items():
+        dsm = ds_tokens(chain, cas)
         for ca, m in token_meta(chain, cas).items():
-            toks[f'{chain}|{ca}'] = dict(chain=chain, ca=ca, **m)
+            d = dsm.get(ca) or {}
+            if not m.get('top_pools') and d.get('pair'):
+                m['top_pools'] = [d['pair']]
+            toks[f'{chain}|{ca}'] = dict(chain=chain, ca=ca, ds=d, **m)
+        for ca, d in dsm.items():                       # tokens GeckoTerminal did not return
+            k = f'{chain}|{ca}'
+            if k not in toks and d.get('pair'):
+                toks[k] = dict(chain=chain, ca=ca, ds=d, price=d.get('price'), fdv=d.get('fdv'), mc=d.get('mc'),
+                               supply=(d['fdv'] / d['price']) if d.get('fdv') and d.get('price') else None,
+                               liq=d.get('liq'), vol24=d.get('vol24'), sym=d.get('sym'), top_pools=[d['pair']])
     save('diag.json', DIAG)
     n = 0
     for _, chain, ca in cand:
-        if left() < BUDGET * 0.55:
+        if left() < BUDGET * 0.35:
             DIAG['candles_stopped_at'] = n
             break
         k = f'{chain}|{ca}'
@@ -540,7 +615,7 @@ def main():
         for h in json.load(open('research_out/our_history.json')):
             ch, ca = h['key'].split('|', 1)
             mc = max(h.get('mc') or 0, h.get('ath') or 0)
-            if h['src'] in ('alert', 'signal', 'disc') or mc >= 300_000:
+            if mc >= 500_000 or h['src'] == 'signal':
                 ours.add((ch, ca))
                 ours_mc[h['key']] = max(ours_mc.get(h['key'], 0), mc)
     DIAG['ours'] = len(ours)
