@@ -585,6 +585,20 @@ def copy_ok(c):
     return bool(c) and (c.get('n') or 0) >= 5 and (c.get('med') or 0) >= 0 and (c.get('mean') or 0) >= 0
 
 
+def live_poor(lv):
+    """Dec 24 (user: scams still shown): a team whose own LIVE record says following it loses. 20+ judged buys where
+    under 15% ever doubled after a follower could get in, unless copying it still wins often (40%+ wins, mean > 0).
+    Returns a short reason, or '' when the record is fine or too thin to judge."""
+    p, c = (lv or {}).get('peak') or {}, (lv or {}).get('copy') or {}
+    n = p.get('n') or 0
+    if n < 20 or (p.get('x2') or 0) >= 0.15:
+        return ''
+    if (c.get('win') or 0) >= 0.4 and (c.get('mean') or 0) > 0:
+        return ''
+    return (f"live record poor: only {round((p.get('x2') or 0) * 100)}% of its last {n} buys doubled after you could "
+            f"get in, copying won {round((c.get('win') or 0) * 100)}% of the time")
+
+
 def alert_teams(groups, good_ids, live=None):
     """Teams whose buys may raise an alert or a phone push: proven + unflagged (good_ids), never a ring or KOL, and
     an auto-found crew only once its live copy-trade record is not losing. live: id -> previous groups.json row."""
@@ -595,6 +609,8 @@ def alert_teams(groups, good_ids, live=None):
         lv = (live or {}).get(g['id']) or {}
         if lv.get('flag'):
             continue                             # flagged live last pass (dumps tokens it never bought)
+        if live_poor(lv) and (g['id'] not in STARS_WIN):
+            continue                             # Dec 24: its live buys rarely double and copying it loses
         if g.get('kind') == 'auto' and not copy_ok(lv.get('copy') or g.get('copy')):
             continue
         out.add(g['id'])
@@ -1868,6 +1884,8 @@ def load_stars():
                 q = line.rstrip('\n').split('|')
                 if len(q) >= 3 and q[0].strip() and not q[0].startswith('#'):
                     out[q[0].strip()] = (q[1].strip() or 'win', '|'.join(q[2:]).strip())
+                    if out[q[0].strip()][0] in ('win', 'win-watch'):
+                        STARS_WIN.add(q[0].strip())
     except FileNotFoundError:
         pass
     except Exception as e:
@@ -1875,10 +1893,11 @@ def load_stars():
     return out
 
 
+STARS_WIN = set()        # hand-verified winning crews (stars.txt badge win / win-watch), filled by load_stars()
 MONEY_MIN = 250_000     # 'money' badge: proven grade + at least this much realized research profit, never flagged
 
 
-def star_of(g, stars):
+def star_of(g, stars, lv=None):
     """(badge, why) for a team, or (None, None). Hand-verified stars first; otherwise teams with an Elite / Strong
     record that also made real money (realized research profit) get the 'money' badge. Rings, KOLs and flagged teams
     never get one."""
@@ -1890,7 +1909,7 @@ def star_of(g, stars):
         prof = float(g.get('profit') or 0)
     except (TypeError, ValueError):
         prof = 0
-    if g.get('grade') in ('Elite', 'Strong') and prof >= MONEY_MIN:
+    if g.get('grade') in ('Elite', 'Strong') and prof >= MONEY_MIN and not live_poor(lv or g):
         return 'money', (f"{g.get('grade')} record ({int(g.get('winners') or 0)} wins / {int(g.get('failed') or 0)} misses) "
                          f"and ${prof / 1e6:.1f}M realized profit in research")
     return None, None
@@ -2974,7 +2993,6 @@ def main():
         r['status'] = ('dormant' if age is None else 'live' if age < 3600 else 'active' if age < 86400
                        else 'recent' if age < 3 * 86400 else 'quiet' if age < 30 * 86400 else 'dormant')
         r['buys_7d'] = sum(1 for m in moves if g['id'] in m['groups'] and m['side'] == 'buy')
-        r['star'], r['star_why'] = star_of(g, stars)
         out_groups.append(r)
 
     # alerts (Dec 24 audit): only proven, unflagged teams raise one. 2+ wallets of one such team, or 2+ INDEPENDENT
@@ -2988,6 +3006,9 @@ def main():
     alert_ids = alert_teams(groups, good_ids, live_prev)
     for r in out_groups:
         r['alert_grade'] = r['id'] in alert_ids
+        lv = live_prev.get(r['id']) or {}
+        r['star'], r['star_why'] = star_of(r, stars, lv)
+        r['poor_live'] = live_poor(lv) or None
     win = NOW - 6 * 3600
     buys = {}
     for m in moves:

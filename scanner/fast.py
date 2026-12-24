@@ -555,7 +555,7 @@ def load_targets():
     try:                                                # Dec 24: winning-crew / money-maker badges for the push
         stars = S.load_stars()
         for g in groups:
-            g['star'], g['star_why'] = S.star_of(g, stars)
+            g['star'], g['star_why'] = S.star_of(g, stars)   # money badge re-checked below with the live record
     except Exception as e:
         log('stars', type(e).__name__)
     try:                                                # flags.txt 'team' lines also stop auto-found teams
@@ -577,6 +577,9 @@ def load_targets():
             g['peak'] = live[gid].get('peak')
             if live[gid].get('flag'):                   # flagged live (dumps tokens it never bought)
                 good.discard(gid)
+    for gid, g in gmap.items():                         # Dec 24: no 💰 badge when its live buys rarely double
+        if g.get('star') == 'money' and S.live_poor(live.get(gid)):
+            g['star'], g['star_why'] = None, None
     try:                                                # Dec 24 audit: auto-found crews push only with a copy
         good &= S.alert_teams(groups, good, live)       # record that is not losing (one farm made the worst alerts)
     except Exception as e:
