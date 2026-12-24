@@ -1,1 +1,1 @@
-{"errors":[],"gt_calls":392,"gt_429":159,"rpc_calls":15165,"rpc_err":547,"stage":"candles","ours":3387,"universe_reused":335,"candidates":227,"ds_calls":8,"alive_winners":6,"buyers_done":26,"candles_done":225}
+{"errors":[],"gt_calls":392,"gt_429":159,"rpc_calls":18524,"rpc_err":568,"stage":"done","ours":3387,"universe_reused":335,"candidates":227,"ds_calls":8,"alive_winners":6,"buyers_done":32,"candles_done":225,"buyer_targets":{"wins":20,"dumps":12},"elapsed_s":3280}
