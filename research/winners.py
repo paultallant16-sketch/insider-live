@@ -236,6 +236,23 @@ def token_meta(chain, cas):
     return out
 
 
+EX = None
+
+
+def collect(final=False):
+    done = [fu for fu in LIVE if fu.done()]
+    for fu in done:
+        LIVE.remove(fu)
+        try:
+            k, v = fu.result()
+            BUYERS[k] = v
+        except Exception as e:
+            err(f'collect {str(e)[:80]}')
+    if done:
+        DIAG['buyers_done'] = len(BUYERS)
+        save('buyers.json.gz', BUYERS, gz=True)
+
+
 def stage_candles(pools, ours_mc):
     DIAG['stage'] = 'candles'
     cand = []
@@ -272,7 +289,7 @@ def stage_candles(pools, ours_mc):
     save('diag.json', DIAG)
     n = 0
     for _, chain, ca in cand:
-        if left() < BUDGET * 0.35:
+        if left() < BUDGET * 0.45:
             DIAG['candles_stopped_at'] = n
             break
         k = f'{chain}|{ca}'
@@ -296,6 +313,11 @@ def stage_candles(pools, ours_mc):
             t['hours_over_1m'] = sum(1 for x in cs if x[4] * supply >= 1_000_000)
         t['candles'] = cs
         n += 1
+        TOKS[k] = t
+        kind = classify(t)
+        if kind and EX is not None and len(LIVE) < 400:
+            LIVE.append(EX.submit(one, (kind, k)))
+        collect()
         if n % 25 == 0:
             DIAG['candles_done'] = n
             save('tokens.json.gz', toks, gz=True)
@@ -535,6 +557,39 @@ def sol_buyers(t, end_ts, cap=300, max_pages=2500):
     return out, dict(pages=pages, sigs=len(sigs), launch=launch, window_txs=len(win), pools=sorted(pools)[:5])
 
 
+def one(item):
+    kind, k = item
+    t = TOKS[k]
+    start = min([x for x in [t.get('first_candle')] if x] or [NOW])
+    end = t.get('t_500k') or (start + 6 * 3600)
+    end = max(end + 3600, start + 2 * 3600)       # through the hour it first touched $500K
+    end = min(end, start + 48 * 3600)
+    try:
+        if t['chain'] == 'Solana':
+            b, info = sol_buyers(t, end)
+        else:
+            b, info = evm_buyers(t, start - 6 * 3600, end)   # pools can be listed hours after the first trades
+        return k, dict(kind=kind, buyers=b, info=info, start=start, end=end)
+    except Exception as e:
+        err(f'buyers {k[:30]} {str(e)[:100]}')
+        return k, dict(kind=kind, buyers=[], info={'error': str(e)[:100]}, start=start, end=end)
+
+
+TOKS = {}
+BUYERS = {}
+LIVE = []
+
+
+def classify(t):
+    pk = t.get('peak_mc') or 0
+    if pk < 500_000 or pk > 3e9 or not t.get('first_candle'):
+        return None
+    if t['first_candle'] < NOW - DAYS * 86400 - 86400 * 9:
+        return None
+    h = t.get('hours_over_500k') or 0
+    return 'win' if h >= 6 else 'dump' if h < 3 else None
+
+
 def stage_buyers(toks):
     DIAG['stage'] = 'buyers'
     wins, dumps = [], []
@@ -560,30 +615,13 @@ def stage_buyers(toks):
         if di < len(dumps):
             order.append(('dump', dumps[di][1])); di += 1
     DIAG['buyer_targets'] = dict(wins=len(wins), dumps=len(dumps))
-    res = {}
-    if os.path.exists(os.path.join(OUT, 'buyers.json.gz')):
-        try:
-            res = json.load(gzip.open(os.path.join(OUT, 'buyers.json.gz'), 'rt'))
-        except Exception:
-            res = {}
-    n = 0
+    TOKS.update(toks)
+    while LIVE and left() > 240:                      # buyer jobs started during the candle stage
+        time.sleep(5)
+        collect()
+    res = BUYERS
+    n = len(res)
 
-    def one(item):
-        kind, k = item
-        t = toks[k]
-        start = min([x for x in [t.get('first_candle')] if x] or [NOW])
-        end = t.get('t_500k') or (start + 6 * 3600)
-        end = max(end + 3600, start + 2 * 3600)       # through the hour it first touched $500K
-        end = min(end, start + 48 * 3600)
-        try:
-            if t['chain'] == 'Solana':
-                b, info = sol_buyers(t, end)
-            else:
-                b, info = evm_buyers(t, start - 6 * 3600, end)   # pools can be listed hours after the first trades
-            return k, dict(kind=kind, buyers=b, info=info, start=start, end=end)
-        except Exception as e:
-            err(f'buyers {k[:30]} {str(e)[:100]}')
-            return k, dict(kind=kind, buyers=[], info={'error': str(e)[:100]}, start=start, end=end)
     todo = [x for x in order if x[1] not in res]
     with ThreadPoolExecutor(3) as ex:
         futs = []
@@ -622,6 +660,8 @@ def main():
     if os.path.exists(os.path.join(OUT, 'tokens.json.gz')) and os.environ.get('RESUME'):
         toks = json.load(gzip.open(os.path.join(OUT, 'tokens.json.gz'), 'rt'))
     else:
+        global EX
+        EX = ThreadPoolExecutor(3)
         pools = universe(ours)
         save('universe.json.gz', {f'{c}|{a}': v for (c, a), v in pools.items()}, gz=True)
         toks = stage_candles(pools, ours_mc)
