@@ -1,0 +1,40 @@
+name: research
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency:
+  group: research
+  cancel-in-progress: false
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Rebuild what our watcher saw and alerted (from the repo history)
+        run: mkdir -p research_out && python research/hist.py
+      - name: Winners of the last 30 days and their early buyers (read-only), saved to the research-out branch every 10 min
+        env:
+          BUDGET_S: '17400'
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          push() {
+            ( cd research_out
+              [ -d .git ] || git init -q
+              git config user.name "insider-live-bot"
+              git config user.email "actions@users.noreply.github.com"
+              git add -A
+              git commit -qm "research $(date -u +'%Y-%m-%d %H:%M')" || true
+              git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/research-out || echo "push failed" )
+          }
+          python research/winners.py > research_out/log.txt 2>&1 &
+          pid=$!
+          while kill -0 $pid 2>/dev/null; do sleep 600; push; done
+          wait $pid || true
+          push
