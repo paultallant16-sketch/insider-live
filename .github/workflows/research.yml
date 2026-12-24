@@ -10,6 +10,10 @@ jobs:
   research:
     runs-on: ubuntu-latest
     timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        chain: [Solana, BSC, Base, Ethereum, Robinhood]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,8 +23,9 @@ jobs:
           python-version: '3.12'
       - name: Rebuild what our watcher saw and alerted (from the repo history)
         run: mkdir -p research_out && python research/hist.py
-      - name: Winners of the last 30 days and their early buyers (read-only), saved to the research-out branch every 10 min
+      - name: Winners of the last 30 days and their early buyers (read-only), saved to a research-out-<chain> branch every 10 min
         env:
+          CHAIN: ${{ matrix.chain }}
           BUDGET_S: '17400'
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -31,7 +36,7 @@ jobs:
               git config user.email "actions@users.noreply.github.com"
               git add -A
               git commit -qm "research $(date -u +'%Y-%m-%d %H:%M')" || true
-              git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/research-out || echo "push failed" )
+              git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/research-out-${CHAIN} || echo "push failed" )
           }
           python research/winners.py > research_out/log.txt 2>&1 &
           pid=$!
