@@ -19,6 +19,7 @@ EVM = {'BSC': ['https://bsc.drpc.org', 'https://bsc-mainnet.public.blastapi.io',
        'Ethereum': ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'],
        'Robinhood': ['https://rpc.mainnet.chain.robinhood.com', 'https://rpc.nodeflare.app/robinhood/public']}
 SOL = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com']
+SOL_HIST = ['https://api.mainnet-beta.solana.com', 'https://solana-rpc.publicnode.com']   # publicnode keeps ~1 day of history
 TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'
 SKIP_SYM = {'WETH', 'ETH', 'WBNB', 'BNB', 'USDC', 'USDT', 'DAI', 'BUSD', 'FDUSD', 'USD1', 'USDE', 'SOL', 'WSOL',
             'CBBTC', 'WBTC', 'BTCB', 'JITOSOL', 'MSOL', 'STETH', 'WSTETH', 'CAKE', 'VIRTUAL', 'AERO'}
@@ -448,7 +449,7 @@ def evm_buyers(t, start_ts, end_ts, cap=400):
     b0 = block_at(urls, start_ts - 600, head, head_ts)
     b1 = block_at(urls, end_ts, head, head_ts)
     rng = 100 if chain == 'BSC' else 5000
-    cap = 100 if chain == 'BSC' else None
+    bcap = 100 if chain == 'BSC' else None            # block range limit (cap is the buyer count)
     b = b0
     logs = []
     while b <= b1 and left() > 300:
@@ -458,7 +459,7 @@ def evm_buyers(t, start_ts, end_ts, cap=400):
         except Exception as ex:
             m = re.search(r'(?:over|to 0 - |only|max(?:imum)?[^0-9]{0,20})\s*(\d+)\s*blocks?', str(ex))
             if m and int(m.group(1)) < rng:
-                rng = cap = max(10, int(m.group(1)))
+                rng = bcap = max(10, int(m.group(1)))
                 continue
             if rng > 50:
                 rng = max(50, rng // 4)
@@ -468,7 +469,7 @@ def evm_buyers(t, start_ts, end_ts, cap=400):
         logs += got or []
         b = e + 1
         if len(got or []) < 2000:
-            rng = min(rng * 2, cap or 20000)
+            rng = min(rng * 2, bcap or 20000)
         if len({('0x' + l['topics'][2][-40:]) for l in logs if len(l.get('topics', [])) == 3}) > cap * 2:
             break
     if not logs:
@@ -523,7 +524,7 @@ def sol_buyers(t, end_ts, cap=300, max_pages=2500):
         p = {'limit': 1000}
         if before:
             p['before'] = before
-        r = rpc(SOL, 'getSignaturesForAddress', [mint, p], rps=15)
+        r = rpc(SOL_HIST, 'getSignaturesForAddress', [mint, p], rps=4)
         pages += 1
         if not r:
             break
@@ -538,12 +539,15 @@ def sol_buyers(t, end_ts, cap=300, max_pages=2500):
     if not sigs:
         return [], dict(pages=pages)
     launch = sigs[0][0]
+    if t.get('created') and launch > t['created'] + 3 * 3600:
+        return [], dict(pages=pages, sigs=len(sigs), launch=launch, truncated=True)   # node history does not reach the launch
     win = [s for s in sigs if s[0] <= end_ts][:cap * 2]
     txs = {}
 
     def get_tx(s):
         try:
-            return s, rpc(SOL, 'getTransaction', [s, {'encoding': 'jsonParsed', 'maxSupportedTransactionVersion': 0}], rps=15)
+            return s, rpc(SOL_HIST if NOW - (t.get('created') or NOW) > 20 * 3600 else SOL, 'getTransaction',
+                          [s, {'encoding': 'jsonParsed', 'maxSupportedTransactionVersion': 0}], rps=4)
         except Exception:
             return s, None
     with ThreadPoolExecutor(4) as ex:
