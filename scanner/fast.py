@@ -110,7 +110,10 @@ EXTRA_EVM = {
             'https://bsc-mainnet.public.blastapi.io', 'https://binance.llamarpc.com', 'https://bsc-rpc.publicnode.com'],
     'Base': ['https://gateway.tenderly.co/public/base', 'https://mainnet.base.org', 'https://base.meowrpc.com',
              'https://base.llamarpc.com', 'https://base-rpc.publicnode.com'],
-    'Ethereum': ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'],
+    # publicnode is not tried for Ethereum logs: it answers every filter without a contract address with "Please
+    # specify an address in your request or ... order a dedicated full node" (Dec 24). drpc takes 50-block wallet
+    # filters, 1rpc 5-block ones (its block cap is learned in the probe).
+    'Ethereum': ['https://eth.drpc.org', 'https://1rpc.io/eth'],
     'Robinhood': [],
 }
 PROBE_EXTRA = _env('FAST_PROBE_EXTRA', '1') == '1'
@@ -238,6 +241,16 @@ QUOTA = ('usage limit', 'reached the usage', 'current plan', 'daily', 'upgrade',
          'unauthorized', 'authenticate', 'unusual', 'request limit reached', 'credits')
 
 
+class NoLogsErr(QuotaErr):
+    """The endpoint does not serve log filters without a contract address at all (publicnode: "specify an address
+    ... order a dedicated full node"): a permanent limit, so it rests for hours in the pool that asked."""
+    pass
+
+
+NO_LOGS = ('specify an address', 'dedicated full node')
+NO_LOGS_REST = 6 * 3600
+
+
 class LimitErr(Exception):
     pass
 
@@ -316,6 +329,8 @@ def rpc_post(url, method, params, timeout=4.0):
     if r.get('error'):
         msg = str(r['error'])[:300]
         m = msg.lower()
+        if method == 'eth_getLogs' and any(s in m for s in NO_LOGS):
+            raise NoLogsErr(msg)
         if any(s in m for s in QUOTA) or 'quota' in m:
             raise QuotaErr(msg)
         if any(s in m for s in ('rate', 'traffic', 'capacity', 'too many requests', '429', 'throttl')) or \
@@ -407,6 +422,13 @@ class Pool:
             e['pen'] = 0
             e['ok'] += 1
             return res
+        except NoLogsErr:
+            e['bad'] += 1
+            e['until'] = time.time() + NO_LOGS_REST           # this pool only: other pools keep the endpoint
+            self.errs['nologs'] += 1
+            QUIET(f'nologs{e["url"]}', f'{self.name}: {urllib.parse.urlsplit(e["url"]).netloc} serves no wallet-only '
+                                       f'log filters, not used for logs for {NO_LOGS_REST / 3600:.0f} h')
+            raise
         except QuotaErr:
             e['bad'] += 1
             e['until'] = time.time() + QUOTA_REST
@@ -436,7 +458,7 @@ class Pool:
 GT_BUCKET = Bucket(rate=1 / 2.05, burst=3)
 
 
-def gt_get(path):
+def gt_get(path, max_wait=None):
     """Replacement for scan.GT.get: a token bucket instead of a fixed 2.2 s gap (so token info and safety can go
     out together), short timeouts, and no long sleeps on 429 (the caller has a 3 s budget)."""
     for k in range(2):
@@ -698,13 +720,27 @@ class EvmFollower(threading.Thread):
                 one = rpc_post(url, 'eth_getLogs', [{'fromBlock': hex(b), 'toBlock': hex(b), 'topics': [S.TRANSFER]}], 10)
                 if not isinstance(one, list) or not one:
                     raise RpcErr('no Transfer logs for a whole block (filters without a contract not served)')
-                lo = max(0, h - 5 - self.range_cap + 1)
-                got = rpc_post(url, 'eth_getLogs', [{'fromBlock': hex(lo), 'toBlock': hex(h - 5),
-                                                     'topics': [S.TRANSFER, None, tops or [S.topic('0x' + '0' * 40)]]}], 10)
+                small = None
+                for rc in dict.fromkeys((self.range_cap, 5)):   # some (1rpc on Ethereum) take only ~5 blocks
+                    lo = max(0, h - 5 - rc + 1)
+                    try:
+                        got = rpc_post(url, 'eth_getLogs', [{'fromBlock': hex(lo), 'toBlock': hex(h - 5),
+                                                             'topics': [S.TRANSFER, None,
+                                                                        tops or [S.topic('0x' + '0' * 40)]]}], 10)
+                    except LimitErr:
+                        if rc == 5:
+                            raise
+                        continue
+                    small = rc if rc != self.range_cap else None
+                    break
                 if not isinstance(got, list):
                     raise RpcErr('bad wallet-filter answer')
                 self.pool.add(url)
                 self.txpool.add(url)
+                if small:
+                    for e in self.pool.eps:
+                        if e['url'] == url:
+                            e['rcap'] = small
                 log(f'{self.chain}: extra endpoint {url} passed the probe; now {len(self.pool.eps)} log endpoints')
             except Exception as e:
                 log(f'{self.chain}: endpoint {url} not used ({type(e).__name__}: {str(e)[:70]})')
@@ -1656,7 +1692,8 @@ class Pipeline:
             woke_txt = f" Wallet woke up after {woke} days (no activity seen since {time.strftime('%Y-%m-%d', time.gmtime(since))})."
         pend_txt = (f" CHECKS PENDING ({', '.join(pending)} not back within {CHECK_TIMEOUT:.0f}s) - verify before buying."
                     if pending else '')
-        mc_txt = f"MC ${mc:,.0f}, liq ${liq:,.0f}" if info else 'MC unknown (not indexed yet)'
+        mc_txt = (f"MC ${mc:,.0f}, liq ${liq:,.0f}" if info.get('liq') is not None else f"MC ${mc:,.0f}, liq unknown") \
+            if info else 'MC unknown (not indexed yet)'
         soft = [w for w in (S.WARN_TOK.get(f'{chain}|{ca}') or []) if w not in why]
         if mc and mc < S.TINY_MC:
             soft.append(f'tiny market cap (under ${S.TINY_MC // 1000}K): very early, high risk')

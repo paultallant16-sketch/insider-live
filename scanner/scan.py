@@ -8,7 +8,7 @@ Runs on a timer (GitHub Actions). Standard library only.
 Writes the dashboard data to docs/data/*.json and its own cursor to data/state.json.
 Everything here is read-only public chain data. Nothing trades.
 """
-import json, os, re, sys, time, html, zlib, threading, urllib.request, urllib.error, datetime as dt
+import bisect, collections, json, os, re, sys, time, html, zlib, threading, urllib.request, urllib.error, datetime as dt
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, 'data')
@@ -149,38 +149,122 @@ class RPC:
 
 # ---------------------------------------------------------------- GeckoTerminal
 class GT:
+    """Adaptive limiter shared by the main thread and the discovery worker. Dec 24 health check: over half of all
+    calls came back 429 with a fixed 2.2 s gap and a shared 10-30 s hold, and the main thread queued behind the
+    worker. GT limits calls per minute (30 on paper, fewer in practice from a shared Actions IP), so the limiter
+    learns that number: after a 429 it allows at most (calls made in the last minute - 1) per rolling minute, and
+    earns one more back after every `cap` calls in a row without a 429. The hold after a 429 is short (2.5 s, then
+    5, 10, 20 s only while 429s keep coming). The main thread always goes first: the discovery worker never books a
+    slot while the main thread is waiting, and never books one more than 0.5 s ahead. A caller can give up instead
+    of waiting long (max_wait)."""
     base = 'https://api.geckoterminal.com/api/v2'
     gap = 2.2       # free tier: 30 calls / minute
+    win = 60.0      # GT counts calls per minute
+    cap_max = 30
+    cap_min = 4
+    cap = 30        # calls allowed per rolling minute, learned from the 429s
     last = 0.0
     calls = 0
-    hold = 0.0      # after a 429 every caller (main thread and the discovery worker) waits until this time
+    hold = 0.0      # after a 429 nobody calls until this time
+    streak = 0      # 429s in a row
+    good = 0        # calls without a 429 since the cap last changed
     n429 = 0
+    main_wait = 0   # main-thread callers waiting for a slot: the worker steps aside
+    worker_calls = 0
+    hist = None     # times of the calls in the last minute
     _lock = threading.Lock()
 
-    @classmethod
-    def _slot(cls):
-        """Reserve the next call slot under a lock, so two threads together still keep the 2.2 s gap."""
-        with cls._lock:
-            t = max(cls.last + cls.gap, cls.hold, time.time())
-            cls.last = t
-            cls.calls += 1
-        d = t - time.time()
-        if d > 0:
-            time.sleep(min(d, max(0.0, left() - 20)))
+    @staticmethod
+    def _is_main():
+        return threading.current_thread() is threading.main_thread()
 
     @classmethod
-    def get(cls, path):
+    def _next(cls, now):
+        """Earliest time the next call may go (caller holds the lock)."""
+        if cls.hist is None:
+            cls.hist = collections.deque()
+        while cls.hist and cls.hist[0] <= now - cls.win:
+            cls.hist.popleft()
+        t = max(cls.last + cls.gap, cls.hold, now)
+        if len(cls.hist) >= cls.cap:
+            t = max(t, cls.hist[-cls.cap] + cls.win)
+        return t
+
+    @classmethod
+    def _slot(cls, max_wait=None):
+        """Reserve the next call slot. Returns False (no call made) if it would be more than max_wait seconds
+        away, or if a worker thread could not get one before the pass ends."""
+        main = cls._is_main()
+        if main:
+            with cls._lock:
+                cls.main_wait += 1
+        try:
+            while True:
+                with cls._lock:
+                    now = time.time()
+                    t = cls._next(now)
+                    if not main and (cls.main_wait > 0 or t - now > 0.5):
+                        t = None                        # worker: the main thread first, and no booking far ahead
+                    elif max_wait is not None and t - now > max_wait:
+                        return False
+                    else:
+                        cls.last = t
+                        cls.hist.append(t)
+                        cls.calls += 1
+                        if not main:
+                            cls.worker_calls += 1
+                if t is not None:
+                    break
+                if left() < 25:
+                    return False
+                time.sleep(0.25)
+            d = t - time.time()
+            if d > 0:
+                time.sleep(min(d, max(0.0, left() - 20)))
+            return True
+        finally:
+            if main:
+                with cls._lock:
+                    cls.main_wait -= 1
+
+    @classmethod
+    def _ok(cls):
+        with cls._lock:
+            cls.streak = 0
+            cls.good += 1
+            if cls.cap < cls.cap_max and cls.good >= max(4, cls.cap // 3):
+                cls.cap += 1
+                cls.good = 0
+
+    @classmethod
+    def _hit429(cls):
+        with cls._lock:
+            cls.n429 += 1
+            cls.streak += 1
+            cls.good = 0
+            now = time.time()
+            n = sum(1 for x in (cls.hist or ()) if x > now - cls.win)
+            # one 429 cuts the cap by a third at most: a lone 429 after only a few calls (the shared Actions IP,
+            # not our rate) must not drop it to cap_min for the whole pass (audit: 215 -> 60 calls in 8 min)
+            cls.cap = max(cls.cap_min, min(cls.cap, max(n - 1, cls.cap * 2 // 3)))
+            back = min(20.0, 2.5 * 2 ** (cls.streak - 1))   # 2.5, 5, 10, 20 s while the 429s keep coming
+            cls.hold = max(cls.hold, now + max(0.0, min(back, left() - 30)))
+
+    @classmethod
+    def get(cls, path, max_wait=None):
         for k in range(3):
-            cls._slot()
+            if not cls._slot(max_wait):
+                return None
             try:
-                return http(cls.base + path)
+                r = http(cls.base + path)
+                cls._ok()
+                return r
             except urllib.error.HTTPError as e:
                 if e.code == 429:
-                    cls.n429 += 1
-                    with cls._lock:                  # shared back-off: no thread keeps hammering after a 429
-                        cls.hold = max(cls.hold, time.time() + max(0, min(10 * (k + 1), left() - 30)))
+                    cls._hit429()
                     continue
                 if e.code == 404:
+                    cls._ok()
                     return None
                 ERRORS.append(f'geckoterminal {e.code} {path[:60]}')
                 return None
@@ -211,6 +295,9 @@ def token_info(chain, addrs, cache):
                        dec=a.get('decimals'), price=_f(a.get('price_usd')), mc=mc,
                        liq=_f(a.get('total_reserve_in_usd')), at=NOW,
                        peak=max(old.get('peak') or 0, mc or 0) or None, created=old.get('created'))
+            for f in ('liq_max', 'liq_max_mc', 'rug'):
+                if old.get(f) is not None:
+                    row[f] = old[f]
             tp = ((t.get('relationships') or {}).get('top_pools') or {}).get('data') or []
             pa = pools.get(tp[0].get('id')) if tp else None
             if pa:
@@ -227,9 +314,37 @@ def token_info(chain, addrs, cache):
                     row['created'] = min(made + ([old['created']] if old.get('created') else []))
                 row.update(ch1=_f(pc.get('h1')), ch6=_f(pc.get('h6')), ch24=_f(pc.get('h24')),
                            vol24=_f((pa.get('volume_usd') or {}).get('h24')))
+            if liq_zero_unknown(chain, row):
+                row['liq'] = None                 # GT reports 0 reserve for many live Robinhood pools: unknown, not $0
+            liq_track(row, old)
             cache[key] = row
             row['sym'] = html.unescape(row['sym'])
             row['name'] = html.unescape(row['name'])
+
+
+LIQ_ZERO_UNKNOWN = {'Robinhood'}   # chains where GT's total_reserve_in_usd is 0.0 for live pools (Dec 24 check)
+
+
+def liq_zero_unknown(chain, row):
+    """GT's 0.0 reserve means "unknown" only for a pool that really trades: $1K+ volume, and a market cap not
+    1000x+ that volume (a fake market cap with $0 behind it stays $0, so fast.py and the alerts still block it).
+    Market cap alone is no evidence: anyone can print a $10M market cap with nothing behind it."""
+    vol, mc = row.get('vol24') or 0, row.get('mc') or 0
+    return row.get('liq') == 0 and chain in LIQ_ZERO_UNKNOWN and vol >= 1000 and mc <= 1000 * vol
+RUG_S = 3600                        # liquidity pulled this soon after launch: an instant rug (a real scam signal)
+
+
+def liq_track(row, old):
+    """Keep the best liquidity a token ever showed us (and its market cap then), so a coin that pumped and later
+    died is judged on how it looked when our teams bought it, not on its dead pool now. Flags an instant rug:
+    liquidity of $10K+ pulled to under a tenth within an hour of launch."""
+    liq, lm = row.get('liq'), old.get('liq_max') or 0
+    if liq is not None and liq >= 1000 and liq > lm:
+        row['liq_max'], row['liq_max_mc'] = int(liq), int(row['mc']) if row.get('mc') else None
+    created = row.get('created')
+    if not row.get('rug') and lm >= 10_000 and liq is not None and liq < 0.1 * lm and created \
+            and 0 <= time.time() - created <= RUG_S:
+        row['rug'] = int(time.time())
 
 
 def token_state(info):
@@ -313,6 +428,90 @@ def tradable(info, sf, strict=True, key=None):
         if sf.get('mint'):
             why.append('creator can mint more')
     return (not why), why
+
+
+# ---------------------------------------------------------------- real scam, or pumped and died?
+# User rule (Dec 24): "just because a coin pumped fast and is now dead is the majority of how coins go, so don't rule
+# them out, only real scam tokens". tradable() looks at the token NOW (right for a buy decision at buy / alert time);
+# judge() is for anything shown later (hot board, discovery, old alerts and signals): it judges the token at the best
+# moment we saw it, and only real scam signals count against it. A coin whose liquidity was fine once and is low now
+# is 'died' (pumped then faded): shown as info, never as a scam.
+LIQ_WHY = ('liquidity unknown', 'liquidity under $10K', 'market cap far above liquidity')
+FAKE_MC_X = 150        # market cap over 150x the best liquidity we ever saw: a fake market cap
+RUG_WHY = 'liquidity pulled within an hour of launch (instant rug)'
+FAKE_NOLIQ_MC = 100_000  # liquidity unknown / $0: a market cap this big ...
+FAKE_VOL_X = 1000        # ... over 1000x its 24 h volume is a fake market cap (live Robinhood pools: under 100x)
+
+
+def liq_best(info):
+    """(liquidity, market cap) at the token's best moment we saw (highest liquidity, at first sight or its peak)."""
+    liq, mc = info.get('liq'), info.get('mc')
+    lm = info.get('liq_max')
+    if lm and (liq is None or lm > liq):
+        return lm, info.get('liq_max_mc') or mc
+    return liq, mc
+
+
+def faded(info, ref_mc=None):
+    """Pumped then died: liquidity is low now, but it was $10K+ once, or the market cap fell under 40% of its peak
+    (or of ref_mc, the market cap when our teams bought / the alert fired)."""
+    liq, mc = info.get('liq'), info.get('mc')
+    if liq is None or not (liq < 10_000 or (mc and mc > 100 * liq)):
+        return False
+    if (info.get('liq_max') or 0) >= 10_000:
+        return True
+    hi = max(info.get('peak') or 0, ref_mc or 0)
+    return bool(hi and (not mc or mc < 0.4 * hi))
+
+
+def scam_reasons(why):
+    """The real-scam part of tradable()'s reasons (the same hard blocks as fast.py's blockers()), without the
+    liquidity-now checks: honeypot, mint / freeze authority, dump ring or insiders dumping, copycat of a bigger
+    token, extreme holder concentration."""
+    out = []
+    for w in why or []:
+        if w in LIQ_WHY or w.startswith('copycat: name used by'):
+            continue
+        m = re.match(r'top 10 wallets hold (\d+)%', w)
+        if m and int(m.group(1)) <= 90:
+            continue
+        m = re.match(r'only (\d+) holders', w)
+        if m and int(m.group(1)) >= 50:
+            continue
+        out.append(w)
+    return out
+
+
+def disc_view(r, info):
+    """A discovery row as judge() input: its liquidity / market cap, plus the best liquidity the token cache saw."""
+    v = dict(liq=r.get('liq'), mc=r.get('mc'), peak=r.get('ath'))
+    for f in ('liq_max', 'liq_max_mc', 'rug'):
+        if (info or {}).get(f) is not None:
+            v[f] = info[f]
+    if r.get('liq_ok') and not v.get('liq_max'):
+        v['liq_max'] = 10_000                          # it passed the $10K check on an earlier pass
+    return v
+
+
+def judge(info, sf, key=None, strict=True, ref_mc=None):
+    """(bad, why, fate) for a token shown after the fact. bad: real scam signals only (judged at the token's best
+    moment, plus a fake market cap of 150x+ its best liquidity and an instant rug). why: every reason, bad first,
+    for the page. fate: 'died' when it pumped and faded (not a scam), else None."""
+    liq, mc = liq_best(info)
+    ok, why = tradable(dict(info, liq=liq, mc=mc), sf, strict=strict, key=key)
+    bad = scam_reasons(why)
+    if liq and mc and mc > FAKE_MC_X * liq:
+        bad.append(f'fake market cap: {mc / liq:.0f}x its liquidity')
+    elif not liq and (mc or 0) >= FAKE_NOLIQ_MC and info.get('vol24') is not None \
+            and mc > FAKE_VOL_X * info['vol24'] and mc >= 0.4 * (info.get('peak') or 0) \
+            and info.get('created') and NOW - info['created'] > 3600:
+        # no liquidity ever seen (unknown or $0) and next to no trading for a market cap this size: a printed
+        # market cap (e.g. a $64M "Solana Classic" with $0.10 of volume), not a coin that pumped and died
+        bad.append('fake market cap: no liquidity seen and almost no trading')
+    if info.get('rug'):
+        bad.append(RUG_WHY)
+    fate = 'died' if not info.get('rug') and faded(info, ref_mc) else None
+    return bad, bad + [w for w in why if w not in bad], fate
 
 
 # ---------------------------------------------------------------- alert quality (Dec 24 audit)
@@ -433,6 +632,45 @@ def alert_level(why, sf, mc):
     return ('warning' if why else 'alert'), notes
 
 
+def _kind(w):
+    return re.sub(r'\d[\d,.]*', '#', str(w))
+
+
+ALERT_SETTLE_S = 900    # an alert's verdict follows the token for its first 15 min (holder checks come back), then is frozen
+
+
+def alert_verdict(a, info, sf, k, settle=ALERT_SETTLE_S, t_key='first_alert'):
+    """tradable / risk / fate for an alert (or signal) row. The verdict is the one at alert time, kept in the row
+    ('frz': ok, why, liquidity and market cap then), and only a real scam signal seen later downgrades it (sticky).
+    A coin that pumped and died after the alert stays a clean alert, with fate 'died'. Rows from before the freeze
+    are judged on the token's best moment we saw. Robinhood 'liquidity unknown' does not count (as in fast.py)."""
+    def rh(why):
+        return [w for w in why if not (w == 'liquidity unknown' and a.get('chain') == 'Robinhood')]
+    bad, jwhy, fate = judge(info, sf, key=k, ref_mc=a.get('mc_at_alert') or a.get('mc_at_signal'))
+    frz = a.get('frz') if isinstance(a.get('frz'), dict) else None
+    unknown = frz is not None and 'liquidity unknown' in frz.get('why', []) and info.get('liq') is not None
+    if NOW - (a.get(t_key) or NOW) < settle or unknown:
+        # at alert time: the token as it is now (once liquidity was unknown then: the best look we have since)
+        liq, mc = liq_best(info) if unknown else (info.get('liq'), info.get('mc'))
+        if frz and not unknown and frz.get('liq') is not None and (liq is None or frz['liq'] > liq):
+            liq, mc = frz['liq'], frz.get('mc') or mc   # liquidity seen at the alert: a dump minutes later is not "thin"
+        ok, why = tradable(dict(info, liq=liq, mc=mc), sf, key=k)
+        why = rh(why)
+        frz = dict(ok=not why, why=why[:8], liq=liq, mc=mc, at=NOW,
+                   bad=list((frz or {}).get('bad') or []))
+    elif frz is None:                                           # older row from before the freeze
+        why = rh([w for w in jwhy if not (fate and w in LIQ_WHY)])
+        liq, mc = liq_best(info)
+        frz = dict(ok=not why, why=why[:8], liq=liq, mc=mc, at=NOW, bad=[], est=1)
+    # a real scam signal seen later sticks; compared without its numbers ("fake market cap: 812x", "top 10 wallets
+    # hold 93%" change every pass), so each kind is kept once instead of a new copy every pass
+    have = {_kind(w) for w in frz['why'] + (frz.get('bad') or [])}
+    later = [w for w in bad if _kind(w) not in have]
+    frz['bad'] = ((frz.get('bad') or []) + later)[:8]
+    why = frz['why'] + frz['bad']
+    return dict(tradable=not why, risk=why, fate=fate, frz=frz, liq_at_alert=frz.get('liq'))
+
+
 QUALITY_ORDER = {'proven': 0, 'unproven': 1, 'warning': 2, 'scam': 3}
 
 
@@ -488,50 +726,98 @@ def scan_evm(chain, cfg, wallets, st, newmoves, contracts=None):
     # blocks per pass, but buys found 1 h late instead of 3 h, and priced closer to the market cap they were made at
     max_lag = int(cfg.get('max_lag_s', 10800) / cfg['block_s'])
     if head - start > max_lag:
-        ERRORS.append(f'{chain}: skipped {head - start - max_lag} blocks after an outage')
-        start = head - max_lag
+        # Jump to a quarter of the limit behind the head (at least one window), not to the limit itself: sitting
+        # right at the limit meant the start moved every pass, so a window spread over several passes could never
+        # finish. The jump is persisted at once: BSC logged the same 1.16M-block skip every pass for days, because
+        # the cursor only moved when a whole window had finished.
+        jump = max(cfg['max_range'], max_lag // 4)
+        ERRORS.append(f'{chain}: skipped {head - jump - start} blocks after an outage')
+        start = head - jump
+        cur['last'] = start - 1
+        cur.pop('part', None)
     if start > head:
         return
     wl = sorted(wallets)
     wset = set(wl)
     tops = [topic(w) for w in wl]
     groups_of = 60     # addresses per OR-filter
+    n_w = len(tops)
+    fp = f'{len(wl)}:{zlib.crc32(",".join(wl).encode()) & 0xffffffff}'
     rng = cur.get('range', cfg['max_range'])
     logs = []
     b = start
+    # A window costs the same number of calls whatever its size (wallet groups x contract chunks), and on BSC / Base
+    # one window took longer than the chain's share of the pass, so the cursor sat still for days (BSC) or an hour
+    # (Base) while every pass threw its half-done window away. Now a window is resumable: progress is kept in
+    # cur['part'] as the index (and address) of the first wallet of the sorted list not yet scanned, and the next pass
+    # carries on from there. And a chain whose share was used up before it got here (the wide scan, the contract
+    # list) still gets ~25 s, eating at most 20 s into the end-of-pass reserve.
     t_end = min(time.time() + 100, SLICE[0])                               # this chain's share of the pass
-    # One window is always tried while the pass still has a minute beyond its reserve, even if this chain's share is
-    # already used up (the wide scan and the contract list come first and can take it all): BSC sat for days with
-    # its cursor never moving, skipping 1M+ blocks every pass, because the loop below never ran once. (A window
-    # costs the same number of calls whatever its size, so the window is not shrunk for time.)
-    while b <= head and left() > SCAN_RESERVE / 2 and (time.time() < t_end or (b == start and left() > SCAN_RESERVE + 60)):
-        e = min(head, b + rng - 1)
-        forced = time.time() >= t_end                  # the one window tried past this chain's share
-        try:
-            got = []
-            for i in range(0, len(tops), groups_of):
-                if forced and left() < SCAN_RESERVE:
-                    raise RuntimeError('forced window given up: pass out of time (cursor not moved)')
-                part = tops[i:i + groups_of]
-                for flt in ([TRANSFER, None, part], [TRANSFER, part]):
+    t_end = max(t_end, min(time.time() + 25, T0 + RUN_BUDGET - SCAN_RESERVE + 20))
+    part = cur.get('part') if isinstance(cur.get('part'), dict) else None
+    if part and not (part.get('b') == start and isinstance(part.get('e'), int) and part['e'] >= start
+                     and isinstance(part.get('wi'), int)):
+        part = None                                  # cursor moved (or an unknown shape): start the window again
+    if part and part.get('fp') != fp:
+        # The watch list changed since (auto-found crews come and go: on BSC one wallet flipped in and out every
+        # pass or two). Carry on from the first wallet not done yet, found by address in the new sorted list, so
+        # the window is not thrown away again (a new wallet sorted before it misses this one window only).
+        part = dict(part, fp=fp, wi=bisect.bisect_left(wl, part['w']) if part.get('w') else n_w)
+    if part and not 0 <= part['wi'] <= n_w:
+        part = None
+    while b <= head and time.time() < t_end and left() > SCAN_RESERVE / 2:
+        if part and part['b'] == b:
+            e, wi = part['e'], part['wi']
+        else:
+            e, wi = min(head, b + rng - 1), 0
+        part = dict(b=b, e=e, wi=wi, w=wl[wi] if wi < n_w else None, fp=fp,
+                    err=(part or {}).get('err', 0) if part and part['b'] == b else 0)
+        shrink = False
+        while wi < n_w and time.time() < t_end and left() > SCAN_RESERVE / 2:
+            g = tops[wi:wi + groups_of]
+            try:
+                got = []
+                for flt in ([TRANSFER, None, g], [TRANSFER, g]):
                     q = {'fromBlock': hex(b), 'toBlock': hex(e), 'topics': flt}
                     if contracts is None:
                         got += rpc.call('eth_getLogs', [q]) or []
                     else:
                         for j in range(0, len(contracts), 10):
                             got += rpc.call('eth_getLogs', [dict(q, address=contracts[j:j + 10])]) or []
-            logs += got
+                logs += got
+                wi = min(n_w, wi + groups_of)
+                part.update(wi=wi, w=wl[wi] if wi < n_w else None, err=0)
+            except Exception as ex:
+                msg = str(ex).lower()
+                if rng > 20 and e - b + 1 > 20 and any(x in msg for x in ('range', 'too many', 'exceed', 'large',
+                                                                          'limit', 'results')):
+                    rng = max(20, min(rng, e - b + 1) // 4)
+                    shrink = True                    # same window start, smaller window, all wallets again
+                    break
+                part['err'] = part.get('err', 0) + 1
+                ERRORS.append(f'{chain} getLogs: {str(ex)[:100]}')
+                if part['err'] >= 3:                 # one wallet group failing pass after pass must not pin the cursor
+                    ERRORS.append(f'{chain}: gave up on wallets {wi + 1}-{min(n_w, wi + groups_of)}/{n_w} '
+                                  f'for blocks {b}-{e}')
+                    wi = min(n_w, wi + groups_of)
+                    part.update(wi=wi, w=wl[wi] if wi < n_w else None, err=0)
+                    continue
+                break
+        if shrink:
+            part = None
+            continue
+        if wi >= n_w:                                # window done: move the cursor
             cur['last'] = e
             b = e + 1
+            part = None
             if rng < cfg['max_range']:
                 rng = min(cfg['max_range'], rng * 2)
-        except Exception as ex:
-            msg = str(ex).lower()
-            if rng > 20 and any(x in msg for x in ('range', 'too many', 'exceed', 'large', 'limit', 'results')):
-                rng = max(20, rng // 4)
-                continue
-            ERRORS.append(f'{chain} getLogs: {str(ex)[:100]}')
-            break
+            continue
+        break                                        # out of time or an error: keep the progress for next pass
+    if part and part['b'] == b and b <= head:
+        cur['part'] = part
+    else:
+        cur.pop('part', None)
     cur['range'] = rng
     cur['head'] = head
     cur['at'] = NOW
@@ -772,12 +1058,16 @@ def bsc_contracts(st, moves, chain='BSC'):
     BSC tokens plus every token our teams touched in the last 7 days."""
     cas = []
     n = GT_NET[chain]
-    for path in (f'/networks/{n}/trending_pools?duration=5m&page=1', f'/networks/{n}/trending_pools?duration=1h&page=1',
-                 f'/networks/{n}/trending_pools?duration=6h&page=1', f'/networks/{n}/new_pools?page=1',
-                 f'/networks/{n}/new_pools?page=2', f'/networks/{n}/new_pools?page=3'):
-        if left() < 200:
+    # main thread, inside this chain's share of the pass: GT waits (429 holds) must not eat the time the log scan
+    # needs (the Dec 24 health check found BSC / Base wallet scans starved behind them). Each list waits at most
+    # 4 s for a slot and all of them together get 15 s; whatever is not fetched comes from last pass's list.
+    t_end = time.time() + 15
+    for path in (f'/networks/{n}/trending_pools?duration=5m&page=1', f'/networks/{n}/new_pools?page=1',
+                 f'/networks/{n}/trending_pools?duration=1h&page=1', f'/networks/{n}/new_pools?page=2',
+                 f'/networks/{n}/trending_pools?duration=6h&page=1', f'/networks/{n}/new_pools?page=3'):
+        if left() < 200 or time.time() > t_end:
             break
-        r = GT.get(path)
+        r = GT.get(path, max_wait=4)
         SIDE_LISTS.append((chain, r))              # the same lists feed discovery and mining (no second call)
         for p in (r or {}).get('data', []):
             base = (p.get('relationships', {}).get('base_token', {}).get('data', {}) or {}).get('id', '')
@@ -2354,9 +2644,10 @@ def kol_rows(groups, kmoves, tokens, safe):
         for m in buys[:8]:
             k = f"{m['chain']}|{m['ca']}"
             info = tokens.get(k) or {}
-            ok, risk = tradable(info, safe.get(k), strict=False, key=k) if info else (None, [])
+            bad, risk, fate = judge(info, safe.get(k), strict=False, key=k, ref_mc=m['mc']) if info else (None, [], None)
+            ok = None if bad is None else not bad         # pumped and died is not a scam (user rule, Dec 24)
             recent.append(dict(ca=m['ca'], sym=m['sym'], ts=m['ts'], usd=m['usd'], mc=m['mc'], mc_now=info.get('mc'),
-                               tradable=ok, risk=risk[:2]))
+                               tradable=ok, risk=risk[:2], **({'fate': fate} if fate else {})))
         rows.append(dict(id=g['id'], name=g['name'], twitter=g.get('twitter'), chain=g['chain'], wallets=g['wallets'],
                          grade=grade, why=why[:5], research=g.get('kol_stats') or {}, live=live,
                          buys_3d=sum(1 for m in buys if NOW - m['ts'] < 3 * 86400),
@@ -2423,7 +2714,15 @@ def main():
     except Exception as e:
         ERRORS.append(f'auto teams: {type(e).__name__} {str(e)[:80]}')
     st = load(os.path.join(DATA, 'state.json'), {})
+    try:                                             # start from the GT per-minute cap last pass learned (+2)
+        if st.get('gt_cap'):
+            GT.cap = max(GT.cap_min, min(GT.cap_max, int(st['gt_cap']) + 2))
+    except Exception:
+        pass
     tokens = st.setdefault('tokens', {})
+    for k, v in tokens.items():                      # cached rows from before the Robinhood 0.0 fix (token_info)
+        if isinstance(v, dict) and liq_zero_unknown(k.split('|', 1)[0], v):
+            v['liq'] = None
     moves = load(os.path.join(OUT, 'moves.json'), {}).get('rows', [])
     kmoves = load(os.path.join(OUT, 'kol_moves.json'), {}).get('rows', [])   # KOL wallets: kept apart from teams
     kol_ids = {g['id'] for g in groups if g.get('kind') == 'kol'}
@@ -2704,9 +3003,9 @@ def main():
             sf = safety(a['chain'], a['ca'], st, budget=24)   # few alerts now: every fresh one gets the holder check
         if info:
             a.update(token_extra(info))
-            ok, why = tradable(info, sf, key=k)
-            level, notes = alert_level(why, sf, a.get('mc_at_alert') or info.get('mc'))
-            a.update(tradable=ok, risk=why, level=level, notes=notes, warn=WARN_TOK.get(k) or [],
+            a.update(alert_verdict(a, info, sf, k))
+            level, notes = alert_level(a['risk'], sf, a.get('mc_at_alert') or info.get('mc'))
+            a.update(level=level, notes=notes, warn=WARN_TOK.get(k) or [],
                      liq=info.get('liq'), holders=(sf or {}).get('holders'), top10=(sf or {}).get('top10'))
         if info.get('mc'):
             a['mc_now'] = info['mc']
@@ -2754,9 +3053,13 @@ def main():
         sf = (st.get('safe') or {}).get(f"{h['chain']}|{h['ca']}")
         if not sf and any(g in good_ids for g in h['groups_6h']) and h['buys_6h']:
             sf = safety(h['chain'], h['ca'], st)
-        ok, why = tradable(info, sf, key=f"{h['chain']}|{h['ca']}")
+        # judged at the token's best moment (liquidity at first sight / peak), not its pool now: a coin that pumped
+        # and died is 'died' (fate), not a scam; only real scam signals make it 'scam' (user rule, Dec 24)
+        bad, why, fate = judge(info, sf, key=f"{h['chain']}|{h['ca']}", ref_mc=h['mc_first'])
+        ok = not bad
         q, warn = hot_quality(h, ok, alert_ids, gflag, WARN_TOK.get(f"{h['chain']}|{h['ca']}"))
-        hrows.append(dict(tradable=ok, risk=why, quality=q, warn=warn, proven_6h=len(alert_ids & h['groups_6h']),
+        warn += [w for w in why if w not in bad and w not in warn and not (fate and w in LIQ_WHY)]
+        hrows.append(dict(tradable=ok, risk=why, quality=q, warn=warn, fate=fate, proven_6h=len(alert_ids & h['groups_6h']),
                           proven=len(alert_ids & h['groups']), holders=(sf or {}).get('holders'), top10=(sf or {}).get('top10'),
                           chain=h['chain'], ca=h['ca'], sym=info.get('sym') or h['sym'], first_buy=h['first_buy'],
                           last=h['last'], last_buy=h.get('last_buy'), mc_first=h['mc_first'], mc_now=mc_now,
@@ -2765,7 +3068,7 @@ def main():
                           sells=h['sells'], n_wallets=len(h['wallets']), n_groups=len(h['groups']),
                           groups=sorted(h['groups'])[:8], buys_6h=h['buys_6h'], usd_6h=round(h['usd_6h'], 2),
                           groups_6h=sorted(h['groups_6h'])[:12], **token_extra(info)))
-    hrows.sort(key=lambda r: (QUALITY_ORDER.get(r['quality'], 9), -(r['last_buy'] or 0)))   # the 800 kept: proven first
+    hrows.sort(key=lambda r: (QUALITY_ORDER.get(r['quality'], 9), bool(r.get('fate')), -(r['last_buy'] or 0)))   # the 800 kept: proven first, live before died
 
     # follower score: what copying each team would have done lately. The research grade measures who was early,
     # which also rewards wallets that dump on their followers; the backtest showed it does not predict this.
@@ -2922,10 +3225,22 @@ def main():
         sf = (st.get('safe') or {}).get(k)
         if info and not sf and NOW - r['first_signal'] < 86400:
             sf = safety(r['chain'], r['ca'], st)
-        if info:
+        if info and NOW - r['first_signal'] < 1800:     # the phone-push window: the token as it is now
             ok, why = tradable(info, sf, key=k)
             r.update(tradable=ok and bool(sf), risk=why if why or sf else ['holder data not checked yet'],
                      holders=(sf or {}).get('holders'), top10=(sf or {}).get('top10'))
+            f0 = r.get('frz') if isinstance(r.get('frz'), dict) else {}
+            fl, fm, fok, fwhy = info.get('liq'), info.get('mc'), ok, why
+            if f0.get('liq') is not None and (fl is None or f0['liq'] > fl):   # keep the liquidity seen at the signal
+                fl, fm = f0['liq'], f0.get('mc') or fm
+                fok, fwhy = tradable(dict(info, liq=fl, mc=fm), sf, key=k)
+            r['frz'] = dict(ok=fok, why=fwhy[:8], liq=fl, mc=fm, at=NOW, sf=1 if (sf or f0.get('sf')) else 0,
+                            bad=list(f0.get('bad') or []))
+        elif info:                                    # later: frozen, only a real scam signal downgrades it
+            v = alert_verdict(r, info, sf, k, settle=0, t_key='first_signal')
+            chk = bool(sf) or bool((v['frz'] or {}).get('sf'))   # unknown holder data is still not a pass
+            r.update(tradable=v['tradable'] and chk, risk=v['risk'] if v['risk'] or chk else ['holder data not checked yet'],
+                     fate=v['fate'], frz=v['frz'], holders=(sf or {}).get('holders'), top10=(sf or {}).get('top10'))
         sym0 = (r.get('sym') or '').upper()
         if sym0 in BASE_SYMBOLS or 'USD' in sym0:
             r.update(tradable=False, risk=['stablecoin or base coin'])
@@ -2958,7 +3273,13 @@ def main():
             continue
         liq = r.get('liq')
         if liq is not None and (liq < 10_000 or (r.get('mc') or 0) > 1000 * liq):
-            disc.pop(key)                              # fake market cap: almost nothing behind it
+            bl, bm = liq_best(disc_view(r, info))
+            if not (r.get('liq_ok') or faded(disc_view(r, info))) or (bl and (bm or 0) > 1000 * bl) \
+                    or info.get('rug'):
+                disc.pop(key)                          # fake market cap: almost nothing behind it, ever
+            continue                                   # pumped past $500K and died since: kept (user rule)
+        if liq is not None:
+            r['liq_ok'] = 1                            # liquidity was real at least once
     order = sorted(disc.values(), key=lambda r: (r.get('checked') or 0, -(r.get('created') or 0)))
     for r in order:
         if left() < 35:
@@ -3020,8 +3341,9 @@ def main():
         sf = (st.get('safe') or {}).get(f"{r['chain']}|{r['ca']}")
         if r.get('first_buys') and not sf:
             sf = safety(r['chain'], r['ca'], st, budget=20)   # tokens our teams bought get checked first
-        ok, why = tradable(dict(liq=r.get('liq'), mc=r.get('mc')), sf, strict=False, key=f"{r['chain']}|{r['ca']}")
-        r.update(tradable=ok, risk=why)
+        bad, why, fate = judge(disc_view(r, tokens.get(f"{r['chain']}|{r['ca']}") or {}), sf, strict=False,
+                               key=f"{r['chain']}|{r['ca']}", ref_mc=r.get('ath'))
+        r.update(tradable=not bad, risk=why, fate=fate)
     drows.sort(key=lambda r: (-(r.get('created') or 0)))
     st['safe'] = {k: v for k, v in (st.get('safe') or {}).items() if NOW - v.get('at', 0) < 3 * 86400}
 
@@ -3075,8 +3397,10 @@ def main():
     save(os.path.join(OUT, 'kols.json'), dict(updated=NOW, rows=krows))
     save(os.path.join(OUT, 'discovery.json'), dict(updated=NOW, rows=drows[:600]))
     meta['discovery'] = dict(DSTATS, cands=len(st.get('cand') or {}), ds_calls=DS.calls, ds_on=DS.ok(),
-                             gt_429=GT.n429, gt_calls=GT.calls, mine_tokens=len(mine.get('tok') or {}))
+                             gt_429=GT.n429, gt_calls=GT.calls, mine_tokens=len(mine.get('tok') or {}),
+                             gt_cap=GT.cap, gt_worker=GT.worker_calls)
     save(os.path.join(OUT, 'meta.json'), meta)
+    st['gt_cap'] = GT.cap
     save(os.path.join(DATA, 'state.json'), st)
     print(f'done in {int(time.time() - T0)}s: {meta["runs"][0]["new_moves"]} new moves, '
           f'{len(alerts)} alerts, {len(drows)} new tokens, {GT.calls} GeckoTerminal calls')
