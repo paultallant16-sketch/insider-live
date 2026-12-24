@@ -128,7 +128,7 @@ a.gl{color:var(--text)}a.gl:hover{color:var(--blue);text-decoration:none}
 .lbtn{background:var(--chip);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
 .lk{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.02em;padding:1px 8px;border-radius:999px;background:var(--chip);color:var(--text);white-space:nowrap;vertical-align:1px}
 .lk.k-buy{background:var(--green);color:var(--bg)}.lk.k-signal{background:var(--hot);color:#fff}.lk.k-failed{background:var(--red);color:#fff}
-.tag.warn{color:var(--amber);border-color:var(--amber)}.tag.wake{color:var(--violet);border-color:var(--violet)}
+.tag.warn{color:var(--amber);border-color:var(--amber)}.tag.star-win{color:#1a1300;background:#f5b400;border-color:#f5b400;font-weight:700}.tag.star-money{color:#d99a00;border-color:#f5b400;font-weight:600}.tok.win{border-color:#f5b400;box-shadow:0 0 0 2px rgba(245,180,0,.45)}tr.winrow td{background:rgba(245,180,0,.10)}.winbar{display:inline-block;background:#f5b400;color:#1a1300;font-weight:800;border-radius:8px;padding:3px 9px;font-size:12px;letter-spacing:.2px}.winbar.m{background:transparent;color:#d99a00;border:1px solid #f5b400}.callout.c-win{border-left-color:#f5b400;background:rgba(245,180,0,.08)}.tag.wake{color:var(--violet);border-color:var(--violet)}
 .wt{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}.wt .tag{white-space:normal;text-align:left}
 .toast{position:fixed;top:12px;left:50%;transform:translate(-50%,-160%);visibility:hidden;width:min(560px,calc(100% - 24px));background:var(--panel);border:1px solid var(--green);border-radius:14px;padding:12px 14px;box-shadow:0 12px 32px rgba(0,0,0,.35);z-index:50;transition:transform .25s,visibility .25s;overflow-wrap:anywhere}
 .toast.show{transform:translate(-50%,0);visibility:visible}.toast.bad{border-color:var(--red)}
@@ -216,11 +216,14 @@ function links(r,extra=''){return`<div class="links">${r.ca?`<a href="${gmgn(r.c
 const median=a=>{const s=a.filter(x=>x!=null).sort((x,y)=>x-y),n=s.length;if(!n)return null;return n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2};
 
 const grp=id=>GMAP[id];
+const STAR=id=>{const g=GMAP[id];return g&&!g.flag&&g.star||null};
+const starIn=ids=>{const s=arr(ids).map(STAR);return s.includes('win')||s.includes('win-watch')?'win':s.includes('money')?'money':null};
+function starBadge(k){return k==='win'?'<span class="winbar">🏆 WINNING CREW BOUGHT</span>':k==='money'?'<span class="winbar m">💰 PROFITABLE TEAM BOUGHT</span>':''}
 const isProven=id=>{const g=GMAP[id];if(!g||g.flag||g.kind==='ring'||g.kind==='kol')return false;if(g.alert_grade!=null)return!!g.alert_grade;return PROVEN_GRADES.has(g.grade)||cnt(g.legit)>0};
 function gname(id,full){const g=grp(id);if(!g)return str(id);return str(full?(g.label||g.nick||g.name):(g.nick||g.name||id))}
 function teamChip(id){const g=grp(id);if(!g)return`<span class="tag">${esc(id||'?')}</span>`;const L=cnt(g.legit);
   const tip=[g.style,g.grade,cnt(g.winners)+' wins / '+cnt(g.failed)+' misses',L?'early on '+L+' lasting token'+(L===1?'':'s'):''].filter(Boolean).join(' · ');
-  return`<a class="tag ${g.flag?'down':'g-'+esc(g.grade)}" href="${gHref(id)}" title="${esc((g.flag?'⚠ '+g.flag+': '+(g.flag_reason||''):tip)+' · open team page')}">${g.flag?'⚠ ':L?'★ ':''}${esc(g.nick||g.name||id)}</a>`}
+  const st=STAR(id);return`<a class="tag ${g.flag?'down':st==='win'||st==='win-watch'?'star-win':st==='money'?'star-money':'g-'+esc(g.grade)}" href="${gHref(id)}" title="${esc((g.flag?'⚠ '+g.flag+': '+(g.flag_reason||''):(st?(st==='money'?'💰 Profitable team: ':'🏆 Winning crew: ')+str(g.star_why)+' · ':'')+tip)+' · open team page')}">${g.flag?'⚠ ':st==='money'?'💰 ':st?'🏆 ':L?'★ ':''}${esc(g.nick||g.name||id)}</a>`}
 function chips(ids,max=4){ids=arr(ids);return ids.slice(0,max).map(teamChip).join('')+(ids.length>max?`<span class="tag">+${ids.length-max}</span>`:'')}
 
 async function j(f){try{const r=await fetch('data/'+f+'?t='+Date.now(),{cache:'no-store'});if(!r.ok)return null;const x=await r.json();return x&&typeof x==='object'?x:null}catch(e){return null}}
@@ -265,7 +268,8 @@ function riskBar(n){return`<div class="bar seg"><button data-r="1" class="${show
 function freshBar(){return`<div class="bar seg"><button data-a="fresh" class="${age==='fresh'?'on':''}">Fresh only (under 3 days)</button><button data-a="all" class="${age==='all'?'on':''}">Any age</button><button data-x="1" class="${fading?'on':''}">${fading?'Showing':'Hiding'} fading tokens</button></div>`}
 const GW={Elite:3,Strong:2,Tested:2,Decent:1,Unproven:.5};const LW=g=>Math.min(cnt(g&&g.legit),3);
 const g6=h=>Array.isArray(h.groups_6h)?h.groups_6h:arr(h.groups);
-function teamScore(h){return g6(h).reduce((s,id)=>{const g=grp(id);return s+(GW[g&&g.grade]??.5)+LW(g)},0)}
+const SW={win:6,'win-watch':4,money:2};
+function teamScore(h){return g6(h).reduce((s,id)=>{const g=grp(id);return s+(GW[g&&g.grade]??.5)+LW(g)+(SW[STAR(id)]||0)},0)}
 const QW={proven:1,unproven:.4,warning:.25,scam:.1};
 function heat(h){return(teamScore(h)*3+Math.min(cnt(h.n_wallets),6)+Math.log10(1+Math.max(0,num(h.usd_6h)||0)))*(QW[h.quality]??1)*(h.fate==='died'?.3:1)}
 const provenIn=ids=>arr(ids).filter(isProven).length;
@@ -365,8 +369,8 @@ function vSignals(){
 function tokCard(h){
   const ts=teamScore(h),nw=cnt(h.n_wallets),u6=num(h.usd_6h)||0;
   const lvl=ts>=4||(ts>=2&&nw>=3)?3:ts>=2||nw>=2||u6>=1000?2:1;const ids=g6(h),nt=ids.length,np=provenIn(ids);
-  const lab=['','Warm','Hot','Very hot'][lvl];
-  return`<div class="tok ${lvl===3?'fire':''}">
+  const lab=['','Warm','Hot','Very hot'][lvl];const sk=starIn(ids);
+  return`<div class="tok ${lvl===3?'fire':''} ${sk==='win'?'win':''}">${sk?`<div>${starBadge(sk)}</div>`:''}
     <div class="top"><div><div class="sym">${symOf(h)}</div><div class="chain">${esc(h.chain||'?')} · ${ageTxt(h)} · <span class="mono">${short(h.ca)}</span></div></div><div style="text-align:right"><span class="heat h${lvl}">${lab}</span><div style="margin-top:4px">${stateTag(h)} ${riskTag(h)}</div></div></div>
     <div class="what"><b>${plural(nt,'team')}</b>${np?` <span class="muted">(${np} proven)</span>`:''} ${nw?' · '+plural(nw,'wallet'):''} bought <b>${usd(u6)}</b> in the last 6h</div>
     <div class="stats"><div><span>Market cap now</span><b>${usd(h.mc_now)}</b></div><div><span>Since 1st team buy</span><b>${pct(h.change)}</b></div><div><span>Last team buy</span><b>${ago(h.last_buy||h.last)}</b></div><div><span>Price 1h</span><b>${pct(num(h.ch1)!=null?num(h.ch1)/100:null)}</b></div><div><span>Price 6h</span><b>${pct(num(h.ch6)!=null?num(h.ch6)/100:null)}</b></div><div><span>Volume 24h</span><b>${usd(h.vol24)}</b></div></div>
@@ -436,12 +440,16 @@ function vTeams(){
   const hx=best.length?hero('Best teams buying in the last 24 hours',`${best.length===1?'1 team':best.length+' teams'} with 5+ judged buys bought today, ranked by how often their coins doubled after you could get in`,
     best.map(g=>{const a=act[g.id];return`<div class="hrow">${teamChip(g.id)} <span class="tag g-${esc(g.grade)}">${esc(g.grade)}</span> <span>2x+ on <b class="${num(g.peak.x2)>=.25?'up':''}">${Math.round(num(g.peak.x2)*100)}%</b> of ${cnt(g.peak.n)} buys, median peak ${pct(num(g.peak.med))}</span> <span class="muted">· last bought <b>${symOf(a.lb)}</b> ${ago(a.lb.ts)}</span> <a class="open" href="${gHref(g.id)}">page →</a></div>`}).join(''),best.some(g=>num(g.peak.x2)>=.25)?'up':'muted')
     :hero('Best teams buying in the last 24 hours','No team with a solid record (5+ judged buys) bought in the last 24 hours','The table below is sorted by recent activity. Tap any team for its page: top trades, timeline and members.','faint');
+  const SO={win:0,'win-watch':1,money:2};
+  const starred=D.groups.filter(g=>STAR(g.id)&&inChain(g)).sort((a,b)=>(SO[STAR(a.id)]-SO[STAR(b.id)])||((num(act[b.id]?.lb?.ts)||num(b.last_ts)||0)-(num(act[a.id]?.lb?.ts)||num(a.last_ts)||0)));
+  const sx=starred.length?`<div class="callout hero c-win"><div class="k">🏆 Winning crews &amp; 💰 profitable teams</div><div class="big">${plural(starred.filter(g=>STAR(g.id)!=='money').length,'winning crew')} · ${plural(starred.filter(g=>STAR(g.id)==='money').length,'profitable team')}</div><div class="hs">These teams have the clearest money-making record. Their buys are highlighted in gold everywhere on the site, and winning-crew buys reach your phone as 🏆 WINNING CREW BUY (top priority). Still leads, not advice: launch crews can sell into you.</div>`+
+    starred.map(g=>{const a=act[g.id],k=STAR(g.id),lb=a&&a.lb;return`<div class="hrow">${teamChip(g.id)} <span class="tag">${esc(g.chain||'?')}</span>${g.status?` <span class="tag st-${esc(g.status)}">${esc(g.status)}</span>`:''}${k==='win-watch'?' <span class="tag warn" title="Shown here but no phone alerts">site only</span>':''} <span>${esc(g.star_why||'')}</span> <span class="muted">· ${lb?`last bought <b>${symOf(lb)}</b> ${ago(lb.ts)}`:g.last_ts?'last active '+ago(g.last_ts):'no buys seen yet'}</span> <a class="open" href="${gHref(g.id)}">page →</a></div>`}).join('')+'</div>':'';
   const rows=D.groups.filter(g=>g.kind!=='kol'&&inChain(g)&&(!q||[g.nick,g.label,g.name,g.style,g.id,g.research_name,arr(g.wallets).map(w=>w&&w.w).join(' ')].map(str).join(' ').toLowerCase().includes(q)))
     .sort((a,b)=>((act[b.id]?.b24||0)-(act[a.id]?.b24||0))||((num(act[b.id]?.lb?.ts)||0)-(num(act[a.id]?.lb?.ts)||0))||((order[a.grade]??5)-(order[b.grade]??5)));
-  $('#view').innerHTML=`${hx}<p class="lead">Every team we watch, most active first. <b>Their record</b> is what the team itself made: research wins from their own (usually very early) entries. <b>If you copied their trades</b> is what you would have made in the last 7 days buying when they buy and selling when they sell. <b>From when you could get in, peak after</b> is the best case: from the market cap when we saw their buy to the highest point after it, so it shows whether there was room to take profit before the token died. <b>If you bought and held</b> is the same buys kept until now. A team can win big while copying it loses: they get in first and out first. Tap a team to see its wallets.</p>
+  $('#view').innerHTML=`${sx}${hx}<p class="lead">Every team we watch, most active first. <b>Their record</b> is what the team itself made: research wins from their own (usually very early) entries. <b>If you copied their trades</b> is what you would have made in the last 7 days buying when they buy and selling when they sell. <b>From when you could get in, peak after</b> is the best case: from the market cap when we saw their buy to the highest point after it, so it shows whether there was room to take profit before the token died. <b>If you bought and held</b> is the same buys kept until now. A team can win big while copying it loses: they get in first and out first. Tap a team to see its wallets.</p>
   ${Object.keys(D.card||{}).length?`<div class="card" style="margin-bottom:12px;padding:10px 12px"><b>Last 7 days, by chain</b> <span class="faint">proven teams' buys, from the market cap when you could have got in to the highest point after</span><div class="scroll"><table style="margin-top:6px"><thead><tr><th>Chain</th><th class="n">Teams</th><th class="n">Buys</th><th class="n">1.5x+</th><th class="n">2x+</th><th class="n">5x+</th></tr></thead><tbody>${Object.entries(D.card).sort((a,b)=>cnt(b[1].n)-cnt(a[1].n)).map(([c,v])=>{const p=x=>cnt(v.n)?Math.round(cnt(x)/cnt(v.n)*100)+'%':'—';return`<tr><td>${esc(c)}</td><td class="n">${cnt(v.teams)}</td><td class="n">${cnt(v.n)}</td><td class="n">${p(v.x15)}</td><td class="n up">${p(v.x2)}</td><td class="n up">${p(v.x5)}</td></tr>`}).join('')}</tbody></table></div><div class="faint" style="font-size:12px;margin-top:4px">Best case: assumes you sold at the top. Fills up over 7 days from when this started (Nov 12).</div></div>`:''}
   <div class="card scroll"><table><thead><tr><th>Team</th><th>Grade</th><th>Their record vs. copying them</th><th>Last buy</th><th class="n hide-m">Buys 24h</th><th class="hide-m">Bought in 24h</th></tr></thead><tbody>
-  ${rows.map(g=>{const a=act[g.id],n=cnt(g.n)||arr(g.wallets).length,L=cnt(g.legit);return`<tr><td><details data-id="${esc(g.id)}"><summary><a class="gl" href="${gHref(g.id)}"><b>${L?'★ ':''}${esc(g.nick||g.name||g.id)}</b></a> <span class="muted">· ${esc(g.style||g.kind||'')}</span><div class="chain">${esc(g.chain||'?')} · ${plural(n,'wallet')}${g.status?` · <span class="tag st-${esc(g.status)}">${esc(g.status)}</span>`:''}</div></summary>
+  ${rows.map(g=>{const a=act[g.id],n=cnt(g.n)||arr(g.wallets).length,L=cnt(g.legit),sk=STAR(g.id);return`<tr class="${sk&&sk!=='money'?'winrow':''}"><td><details data-id="${esc(g.id)}"><summary><a class="gl" href="${gHref(g.id)}"><b>${sk==='money'?'💰 ':sk?'🏆 ':L?'★ ':''}${esc(g.nick||g.name||g.id)}</b></a> <span class="muted">· ${esc(g.style||g.kind||'')}</span><div class="chain">${esc(g.chain||'?')} · ${plural(n,'wallet')}${g.status?` · <span class="tag st-${esc(g.status)}">${esc(g.status)}</span>`:''}</div></summary>
     <div class="muted" style="margin-top:6px">${esc(g.about||'')}</div>${g.flag?`<div class="down" style="margin-top:4px;font-size:13px">⚠ ${esc(g.flag)}: ${esc(g.flag_reason||'')}. This team never triggers buy signals.</div>`:''}<div style="margin-top:6px"><a class="open" href="${gHref(g.id)}">Open team page: top trades, timeline, members →</a></div><div class="faint" style="font-size:12px;margin-top:4px">${cnt(g.winners)} wins / ${cnt(g.failed)} misses · Research id ${esc(g.id)} · ${esc(g.research_name||g.name||'')}</div>
     <div class="wl">${arr(g.wallets).filter(w=>w&&w.w).map(w=>`<a class="tag mono" href="${esc(`https://gmgn.ai/${net(GM,g.chain)}/address/${encodeURIComponent(str(w.w))}`)}" target="_blank" rel="noopener">${short(w.w)}${w.role?' · '+esc(w.role):''}</a>`).join('')}</div></details></td>
     <td><span class="tag g-${esc(g.grade)}">${esc(g.grade||'—')}</span>${g.flag?`<div><span class="tag down" title="${esc(g.flag_reason||'')}">⚠ ${esc(g.flag)}</span></div>`:''}</td>
@@ -513,8 +521,8 @@ function vAlerts(){
   const hx=a0?hero('Latest alert',`${tokLink(a0)} <span class="muted" style="font-weight:400">${esc(a0.chain||'?')}</span> · ${ago(a0.first_alert)} · ${pct(c0)} since`,`${a0.kind==='group'?`${cnt(a0.wallets)} wallets of ${teamChip(a0.group)} bought together`:`${cnt(a0.n_groups)||arr(a0.groups).length} independent teams bought: ${chips(a0.groups,3)}`} · ${usd(a0.usd)} total · MC ${usd(m0)} → ${usd(a0.mc_now)}`,c0>0?'up':c0<-.3?'down':'muted'):'';
   $('#view').innerHTML=`${hx}<p class="lead">Fires when two or more wallets of one <b>proven</b> team, or two or more <b>independent</b> proven teams (teams that share a wallet count as one; auto-found crews count as one together), buy the same token for $50+ within 6 hours. Dump rings, flagged teams and unproven crews never raise an alert: their buys show on Hot now as ⚠ warnings. A proven-team alert on a token that fails the scam checks when it fires (liquidity under $10K, honeypot, mint / freeze, top 10 holders over 75%, dump ring active, copycat name) is hidden with the risky tokens. That verdict is kept: a coin that pumps and dies later stays listed, marked "pumped &amp; faded"; only a real scam signal seen later (honeypot, dump ring, instant rug) hides it. <b>Buy signals</b> is the stricter version (real money, fresh tokens, teams whose buys paid a follower). Tokens that are old or already dumping are hidden unless you switch them on.</p>${freshBar()}${riskBar(nRisk)}
   <div class="card scroll"><table><thead><tr><th>When</th><th>Token</th><th>Why it fired</th><th class="n hide-m">MC at alert</th><th class="n">MC now</th><th class="n">Change</th></tr></thead><tbody>
-  ${rows.map(a=>{const mc0=num(a.mc_at_alert)||num(a.mc),mc1=num(a.mc_now);return`<tr><td class="muted">${ago(a.first_alert)}</td><td>${tokLink(a)} ${stateTag(a)} ${riskTag(a)}<div class="chain">${esc(a.chain||'?')} · ${ageTxt(a)}</div></td>
-    <td>${a.kind==='group'?`${cnt(a.wallets)} wallets of ${teamChip(a.group)} bought together`:`${cnt(a.n_groups)||arr(a.groups).length} independent teams bought: ${chips(a.groups)}`}<div class="chain">${usd(a.usd)} total${arr(a.notes).length?' · <span style="color:var(--amber)">'+esc(arr(a.notes).join(' · '))+'</span>':''}</div></td>
+  ${rows.map(a=>{const mc0=num(a.mc_at_alert)||num(a.mc),mc1=num(a.mc_now),sk=starIn(a.kind==='group'?[a.group]:a.groups);return`<tr class="${sk==='win'?'winrow':''}"><td class="muted">${ago(a.first_alert)}</td><td>${tokLink(a)} ${stateTag(a)} ${riskTag(a)}<div class="chain">${esc(a.chain||'?')} · ${ageTxt(a)}</div></td>
+    <td>${sk?starBadge(sk)+'<br>':''}${a.kind==='group'?`${cnt(a.wallets)} wallets of ${teamChip(a.group)} bought together`:`${cnt(a.n_groups)||arr(a.groups).length} independent teams bought: ${chips(a.groups)}`}<div class="chain">${usd(a.usd)} total${arr(a.notes).length?' · <span style="color:var(--amber)">'+esc(arr(a.notes).join(' · '))+'</span>':''}</div></td>
     <td class="n hide-m">${usd(mc0)}</td><td class="n">${usd(mc1)}</td><td class="n">${pct(mc0&&mc1!=null?mc1/mc0-1:null)}</td></tr>`}).join('')||`<tr><td colspan="6" class="empty">No alerts ${age==='fresh'?'on fresh tokens ':''}right now.${age==='fresh'?' Try "Any age".':''}</td></tr>`}
   </tbody></table></div>`;
 }
@@ -845,11 +853,12 @@ function vGroup(){
   const kp=(k,v,s,extra='')=>`<div class="kpi"><span>${k}</span><b>${v}</b>${extra}${s?`<small>${s}</small>`:''}</div>`;
   const hit=S.j?S.x2/S.j:null;
   $('#view').innerHTML=`${back}
-  <div class="gh"><h2>${g.flag?'⚠ ':L?'★ ':''}${esc(g.nick||g.name||g.id)}</h2>
+  <div class="gh"><h2>${g.flag?'⚠ ':STAR(g.id)==='money'?'💰 ':STAR(g.id)?'🏆 ':L?'★ ':''}${esc(g.nick||g.name||g.id)}</h2>
     <div class="tags">${tags}</div>
     <div class="what">${esc(g.style||'')}${g.about&&g.about!==g.flag_reason?' · '+esc(g.about):''}${g.twitter?` · <a style="color:var(--blue)" href="https://x.com/${encodeURIComponent(str(g.twitter))}" target="_blank" rel="noopener">@${esc(g.twitter)}</a>`:''}</div>
     ${g.flag?`<div class="down" style="margin-top:6px;font-size:13px">⚠ ${esc(g.flag)}: ${esc(g.flag_reason||'')}</div>`:''}
     ${K&&arr(K.why).length?`<div class="kolwhy">${arr(K.why).map(w=>'• '+esc(w)).join('<br>')}</div>`:''}</div>
+  ${STAR(g.id)?`<div class="callout c-win"><div class="k">${STAR(g.id)==='money'?'💰 Profitable team':'🏆 Winning crew'}${STAR(g.id)==='win-watch'?' (shown on the site only, no phone alerts)':''}</div><div class="big">${esc(g.star_why||'')}</div><div class="adv muted">A clear money-making record, so their buys are highlighted in gold${STAR(g.id)==='win'?' and pushed to your phone as 🏆 WINNING CREW BUY':''}. Still a lead, not advice: launch crews hold most of the supply and can sell into followers.</div></div>`:''}
   ${gCallout(g,S,last,wk,adv)}
   ${gLive(g)}
   <div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(min(150px,40%),1fr))">
@@ -875,7 +884,7 @@ function laTeams(names,chain){
   if(!names)return[];
   if(laTeamAt!==lastLoad){laTeamIdx={};D.groups.forEach(g=>{[g.nick,g.name].forEach(n=>{n=str(n).trim().toLowerCase();if(n)(laTeamIdx[n]=laTeamIdx[n]||[]).push(g)})});laTeamAt=lastLoad}
   const out=[];
-  str(names).replace(/\([^()]*\)/g,'').split(',').map(s=>s.replace(/\s\*\s*$/,'').replace(/\*$/,'').trim().toLowerCase()).filter(Boolean).forEach(n=>{
+  str(names).replace(/\([^()]*\)/g,'').split(',').map(s=>s.replace(/^\s*(🏆 WINNING CREW|💰 PROFITABLE TEAM|🏆|💰)\s*/,'').replace(/\s\*\s*$/,'').replace(/\*$/,'').trim().toLowerCase()).filter(Boolean).forEach(n=>{
     const c=arr(laTeamIdx[n]);const g=c.find(x=>x.chain===chain)||c[0];if(g&&!out.includes(g.id))out.push(g.id)});
   return out;
 }
@@ -885,7 +894,7 @@ function laParse(m){
   const cm=str(m.click).match(/^https:\/\/gmgn\.ai\/[a-z0-9_-]+\/token\/([A-Za-z0-9]{20,80})$/);if(cm)a.ca=cm[1];
   const tc=s=>{const x=str(s).match(/^(.*?)\s*\(([^()]{2,24})\)\s*$/);return x?[x[1].trim(),x[2].trim()]:[str(s).trim(),'']};
   let r;
-  if((r=title.match(/TEAM BUY\s+(.*?)(\s*⏰\s*WOKE UP)?\s*$/i))){a.kind='buy';[a.sym,a.chain]=tc(r[1]);if(r[2])a.woke=0}
+  if((r=title.match(/(?:TEAM|CREW) BUY\s+(.*?)(\s*⏰\s*WOKE UP)?\s*$/i))){a.kind='buy';[a.sym,a.chain]=tc(r[1]);if(r[2])a.woke=0}
   else if((r=title.match(/CHECK FAILED\s+(.*)$/i))){a.kind='failed';[a.sym,a.chain]=tc(r[1])}
   else if((r=title.match(/BUY SIGNAL\s+(.*)$/i))){a.kind='signal';[a.sym,a.chain]=tc(r[1])}
   if(a.kind==='other'||!a.sym){a.kind='other';return a}
