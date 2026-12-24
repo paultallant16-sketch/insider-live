@@ -1,0 +1,9 @@
+# Hand-verified winning teams (Dec 24 audit). id|badge|why
+# badge: win = verified winning crew, highlighted in gold and pushed as "🏆 WINNING CREW BUY" (top priority)
+#        win-watch = same kind of record, highlighted on the site only (no phone alerts)
+# Peaks are from GeckoTerminal hourly candles with real liquidity, each held above $500K for hours.
+# Teams with an Elite / Strong record and $250K+ realized profit get the 💰 badge automatically (scan.py star_of).
+XC:E-C07|win|Ethereum launch crew, 3 of 3 coins past $500K: FLOKIMAS $19.9M, SANTAPEPE $9.6M, SKYNET $2.3M
+XC:E-C08|win|Ethereum launch crew, 6 coins past $500K (5 misses): TAC $24.5M, MPEPE $22M, Pepemas $15.1M, LAURA $14.1M, PEPEMAS $10M, BROK $2.1M
+XC:E-C12|win|Ethereum early trio, 3 of 3 coins past $500K: FLOKIMAS $24.1M, Cheese $16.6M, FLOKIMAS #2 $727K
+XC:E-C10|win-watch|Ethereum launch crew, 9 coins past $500K (16 misses): SP $27M, ULTIMATE $7.2M, DAUGHTER $7M, SP #2 $3.6M, PEI $2.8M, ELONMAS $1.6M and more. Shares wallets with a dev farm flagged for dumping, so no phone alerts
