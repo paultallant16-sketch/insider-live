@@ -38,6 +38,8 @@ jobs:
               git commit -qm "research $(date -u +'%Y-%m-%d %H:%M')" || true
               git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/research-out-${CHAIN} || echo "push failed" )
           }
+          # reuse the coin lists an earlier run of this chain already collected (saves ~15 min of rate-limited calls)
+          if git fetch -q origin "research-out-${CHAIN}" 2>/dev/null; then git show FETCH_HEAD:universe.json.gz > research_out/universe.json.gz 2>/dev/null || rm -f research_out/universe.json.gz; fi
           python research/winners.py > research_out/log.txt 2>&1 &
           pid=$!
           while kill -0 $pid 2>/dev/null; do sleep 600; push; done
