@@ -8,7 +8,7 @@ Runs on a timer (GitHub Actions). Standard library only.
 Writes the dashboard data to docs/data/*.json and its own cursor to data/state.json.
 Everything here is read-only public chain data. Nothing trades.
 """
-import json, os, re, sys, time, html, zlib, urllib.request, urllib.error, datetime as dt
+import json, os, re, sys, time, html, zlib, threading, urllib.request, urllib.error, datetime as dt
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, 'data')
@@ -25,7 +25,7 @@ EVM = {
     'BSC':       dict(gt='bsc', block_s=0.45, max_range=2000, back=2400,
                       rpcs=['https://bsc-rpc.publicnode.com', 'https://bsc.drpc.org', 'https://binance.llamarpc.com'],
                       wide=['https://rpc-bsc.48.club', 'https://1rpc.io/bnb', 'https://bsc.drpc.org'], wide_range=50),
-    'Base':      dict(gt='base', block_s=0.2, max_range=2000, back=900,
+    'Base':      dict(gt='base', block_s=0.2, max_range=2000, back=900, max_lag_s=3600,   # see scan_evm
                       rpcs=['https://base-rpc.publicnode.com', 'https://mainnet.base.org', 'https://base.drpc.org'],
                       wide=['https://base.gateway.tenderly.co', 'https://gateway.tenderly.co/public/base',
                             'https://base.drpc.org', 'https://1rpc.io/base'], wide_range=50),
@@ -153,20 +153,32 @@ class GT:
     gap = 2.2       # free tier: 30 calls / minute
     last = 0.0
     calls = 0
+    hold = 0.0      # after a 429 every caller (main thread and the discovery worker) waits until this time
+    n429 = 0
+    _lock = threading.Lock()
+
+    @classmethod
+    def _slot(cls):
+        """Reserve the next call slot under a lock, so two threads together still keep the 2.2 s gap."""
+        with cls._lock:
+            t = max(cls.last + cls.gap, cls.hold, time.time())
+            cls.last = t
+            cls.calls += 1
+        d = t - time.time()
+        if d > 0:
+            time.sleep(min(d, max(0.0, left() - 20)))
 
     @classmethod
     def get(cls, path):
         for k in range(3):
-            wait = cls.gap - (time.time() - cls.last)
-            if wait > 0:
-                time.sleep(wait)
-            cls.last = time.time()
-            cls.calls += 1
+            cls._slot()
             try:
                 return http(cls.base + path)
             except urllib.error.HTTPError as e:
                 if e.code == 429:
-                    time.sleep(max(0, min(10 * (k + 1), left() - 30)))
+                    cls.n429 += 1
+                    with cls._lock:                  # shared back-off: no thread keeps hammering after a 429
+                        cls.hold = max(cls.hold, time.time() + max(0, min(10 * (k + 1), left() - 30)))
                     continue
                 if e.code == 404:
                     return None
@@ -244,6 +256,7 @@ def token_extra(info):
 # ---------------------------------------------------------------- is this a real, tradable coin?
 SAFE_TTL = 6 * 3600
 RISK_TOK = {}           # 'chain|ca' -> reasons found this pass (KOL dump ring active, insiders dumping sent tokens)
+WARN_TOK = {}           # 'chain|ca' -> softer warnings shown on the token (a flagged team is buying it)
 SAFE_CALLS = [0]
 
 
@@ -284,6 +297,10 @@ def tradable(info, sf, strict=True, key=None):
         why.append('market cap far above liquidity')
     if key and RISK_TOK.get(key):              # .get: the fast watcher rebuilds RISK_TOK from another thread
         why.extend(RISK_TOK.get(key) or [])
+    if key and '|' in key:
+        cc = copycat(key.split('|', 1)[0], key.split('|', 1)[1], info)
+        if cc:
+            why.append(cc)
     if sf:
         if sf.get('honeypot') is True:
             why.append("honeypot: can't sell")
@@ -296,6 +313,148 @@ def tradable(info, sf, strict=True, key=None):
         if sf.get('mint'):
             why.append('creator can mint more')
     return (not why), why
+
+
+# ---------------------------------------------------------------- alert quality (Dec 24 audit)
+# 14 days of site alerts (7,380 rows, 4,288 tokens): 86% came from dump rings, auto-found crews and unproven teams.
+# Auto-found crews alone made the worst ones: up to 10 "different" crews (one farm) buying serial copies of the same
+# names (ANTS, MANDY, ...) on Robinhood at $35-55K; 91% of those died. Their copy-trade result was -100% while their
+# peak-after-entry looked fine, so for auto-found crews only the copy record counts.
+COPY_MIN_PEAK = 300_000        # an earlier token of the same name that reached this (and 3x this one) = copycat
+TINY_MC = 30_000               # under this: pre-bonding / very first minutes; never a reason alone to drop a proven buy
+SYM_BOOK = {}                  # (chain, normalised symbol) -> {ca: [created or first seen, peak mc]}
+
+
+def norm_sym(s):
+    return re.sub(r'[^0-9A-Z\u0080-\uffff]', '', html.unescape(str(s or '')).upper())
+
+
+def sym_book(tokens, disc_rows=()):
+    """Names of every token seen lately (token cache + discovery), for the copycat check in tradable()."""
+    book = {}
+
+    def add(chain, ca, sym, created, peak):
+        s = norm_sym(sym)
+        if len(s) < 2 or s in BASE_SYMBOLS or s == '?':
+            return
+        row = book.setdefault((chain, s), {}).setdefault(ca if chain == 'Solana' else ca.lower(), [created, peak or 0])
+        if created and (not row[0] or created < row[0]):
+            row[0] = created
+        row[1] = max(row[1] or 0, peak or 0)
+    for k, v in (tokens or {}).items():
+        if '|' in k and isinstance(v, dict):
+            add(k.split('|', 1)[0], k.split('|', 1)[1], v.get('sym'), v.get('created'), max(v.get('peak') or 0, v.get('mc') or 0))
+    for r in disc_rows or ():
+        if r.get('chain') and r.get('ca'):
+            add(r['chain'], r['ca'], r.get('sym'), r.get('created'), max(r.get('ath') or 0, r.get('mc') or 0))
+    SYM_BOOK.clear()
+    SYM_BOOK.update(book)
+
+
+def copycat(chain, ca, info):
+    """'copycat ...' when an EARLIER token on the same chain with the same name ran far bigger, or the name was
+    already used by 2+ other recent tokens (serial relaunches). None otherwise. The original is never flagged:
+    a token only counts against this one if it was created before it."""
+    s = norm_sym((info or {}).get('sym'))
+    if len(s) < 2 or s in BASE_SYMBOLS or not SYM_BOOK:
+        return None
+    if not (info or {}).get('created'):
+        return None                              # age unknown: it may be the original, so never call it a copy
+    me = ca if chain == 'Solana' else ca.lower()
+    mc, created = (info or {}).get('mc') or 0, (info or {}).get('created')
+    if mc >= 5_000_000:
+        return None                              # big on its own: whatever came first, this is the one people trade
+    big, others, top = 0, 0, 0
+    for c, (cr, pk) in list((SYM_BOOK.get((chain, s)) or {}).items()):
+        if c == me or not cr or (created and cr >= created):
+            continue
+        if (pk or 0) >= max(COPY_MIN_PEAK, 3 * mc):
+            big = max(big, pk)                   # any age: a new "PEPE" at $40K next to the real one
+        if created and NOW - cr <= 7 * 86400:
+            others += 1                          # serial relaunches of one name (only when we know this one's age)
+            top = max(top, pk or 0)
+    if big:
+        return f'copycat: an earlier {s} reached ${big / 1e6:.1f}M' if big >= 1e6 else \
+            f'copycat: an earlier {s} reached ${big / 1e3:.0f}K'
+    if others >= 2 and mc < 2 * top:             # one that clearly outran the earlier ones is the narrative's winner
+        return f'copycat: name used by {others} earlier tokens this week'
+    return None
+
+
+def copy_ok(c):
+    """Live copy-trade record (buy with the team, sell when it sells) is not losing."""
+    return bool(c) and (c.get('n') or 0) >= 5 and (c.get('med') or 0) >= 0 and (c.get('mean') or 0) >= 0
+
+
+def alert_teams(groups, good_ids, live=None):
+    """Teams whose buys may raise an alert or a phone push: proven + unflagged (good_ids), never a ring or KOL, and
+    an auto-found crew only once its live copy-trade record is not losing. live: id -> previous groups.json row."""
+    out = set()
+    for g in groups:
+        if g['id'] not in good_ids or g.get('flag') or g.get('kind') in ('ring', 'kol'):
+            continue
+        lv = (live or {}).get(g['id']) or {}
+        if lv.get('flag'):
+            continue                             # flagged live last pass (dumps tokens it never bought)
+        if g.get('kind') == 'auto' and not copy_ok(lv.get('copy') or g.get('copy')):
+            continue
+        out.add(g['id'])
+    return out
+
+
+def team_clusters(gids, gwal, bought=None):
+    """Independent operators among teams: teams that share any wallet (in their member lists or in this token's
+    buys) are one operator. Auto-found crews are mined from the same tokens, so they count as one together."""
+    cl = []                                      # [set(team ids), set(wallets)]
+    for g in gids:
+        ws = set(gwal.get(g) or ()) | set((bought or {}).get(g) or ())
+        if g.startswith('AUTO:'):
+            ws.add('*auto*')
+        hit = [c for c in cl if c[1] & ws]
+        if hit:
+            for c in hit[1:]:
+                hit[0][0] |= c[0]
+                hit[0][1] |= c[1]
+                cl.remove(c)
+            hit[0][0].add(g)
+            hit[0][1] |= ws
+        else:
+            cl.append([{g}, ws])
+    return cl
+
+
+def alert_level(why, sf, mc):
+    """'alert' (clean), or 'warning' (proven team, but the token fails a scam / dump-ring check). Plus soft notes."""
+    notes = []
+    if mc and mc < TINY_MC:
+        notes.append(f'tiny market cap (under ${TINY_MC // 1000}K): very early or pre-bonding')
+    if not sf:
+        notes.append('holder / honeypot check not done yet')
+    return ('warning' if why else 'alert'), notes
+
+
+QUALITY_ORDER = {'proven': 0, 'unproven': 1, 'warning': 2, 'scam': 3}
+
+
+def hot_quality(h, ok, alert_ids, gflag, warn_tok=None):
+    """Hot-board label: 'proven' (an alert-grade team bought, token passes the checks), 'unproven' (only crews
+    without a track record), 'warning' (a dump ring or flagged team is in it), 'scam' (fails the scam checks)."""
+    warn = list(warn_tok or [])
+    bad = [gflag[g] for g in h['groups'] if g in gflag]
+    rings = [g for g in bad if g.get('kind') == 'ring']
+    if rings and not any(w.startswith('dump-ring') for w in warn):
+        warn.append(f"dump-ring wallets bought it ({rings[0].get('name') or rings[0]['id']})")
+    if any(g.get('kind') != 'ring' for g in bad) and not any(w.startswith('flagged team') for w in warn):
+        b = next(g for g in bad if g.get('kind') != 'ring')
+        warn.append(f"flagged team bought it ({b.get('nick') or b['id']}: {b.get('flag')})")
+    proven = bool(alert_ids & h['groups'])
+    if not proven:
+        warn.append('no proven team in it: only unproven or auto-found crews')
+    if not ok:
+        return 'scam', warn
+    if rings or bad:
+        return 'warning', warn
+    return ('proven' if proven else 'unproven'), warn
 
 
 def _f(x):
@@ -324,8 +483,10 @@ def scan_evm(chain, cfg, wallets, st, newmoves, contracts=None):
         ERRORS.append(f'{chain}: no RPC ({str(e)[:80]})')
         return
     start = cur.get('last', head - cfg['back']) + 1
-    # never fall more than ~3 h behind; skip ahead instead of crawling forever
-    max_lag = int(10800 / cfg['block_s'])
+    # never fall more than ~3 h behind; skip ahead instead of crawling forever. Base cannot keep up with its blocks
+    # at all (it sat at the 3 h limit, skipping blocks every pass), so it keeps a 1 h limit: the same number of
+    # blocks per pass, but buys found 1 h late instead of 3 h, and priced closer to the market cap they were made at
+    max_lag = int(cfg.get('max_lag_s', 10800) / cfg['block_s'])
     if head - start > max_lag:
         ERRORS.append(f'{chain}: skipped {head - start - max_lag} blocks after an outage')
         start = head - max_lag
@@ -339,11 +500,18 @@ def scan_evm(chain, cfg, wallets, st, newmoves, contracts=None):
     logs = []
     b = start
     t_end = min(time.time() + 100, SLICE[0])                               # this chain's share of the pass
-    while b <= head and left() > SCAN_RESERVE / 2 and time.time() < t_end:
+    # One window is always tried while the pass still has a minute beyond its reserve, even if this chain's share is
+    # already used up (the wide scan and the contract list come first and can take it all): BSC sat for days with
+    # its cursor never moving, skipping 1M+ blocks every pass, because the loop below never ran once. (A window
+    # costs the same number of calls whatever its size, so the window is not shrunk for time.)
+    while b <= head and left() > SCAN_RESERVE / 2 and (time.time() < t_end or (b == start and left() > SCAN_RESERVE + 60)):
         e = min(head, b + rng - 1)
+        forced = time.time() >= t_end                  # the one window tried past this chain's share
         try:
             got = []
             for i in range(0, len(tops), groups_of):
+                if forced and left() < SCAN_RESERVE:
+                    raise RuntimeError('forced window given up: pass out of time (cursor not moved)')
                 part = tops[i:i + groups_of]
                 for flt in ([TRANSFER, None, part], [TRANSFER, part]):
                     q = {'fromBlock': hex(b), 'toBlock': hex(e), 'topics': flt}
@@ -472,18 +640,64 @@ def _evm_moves(chain, cfg, rpc, logs, wset, newmoves):
     newmoves.extend(agg.values())
 
 
+def pick_rotating(tiers, n, cur, key):
+    """Pick at most n wallets from tiers (lists, most important first) without starving anyone: a tier that does
+    not fit in whole is walked round in sorted order from a cursor kept in cur[key][tier], so over a few passes
+    every wallet gets its turn (a plain sorted(...)[:n] only ever reached the same alphabetically-first wallets).
+    Later tiers keep a small reserve (a tenth of n each) so a big important tier cannot shut them out for good."""
+    curs = cur.get(key)
+    if not isinstance(curs, dict):
+        curs = cur[key] = {}
+    seen, tiers = set(), [sorted(set(t)) for t in tiers]
+    clean = []
+    for t in tiers:                                   # a wallet counts in its most important tier only
+        clean.append([w for w in t if w not in seen])
+        seen.update(t)
+    out = []
+    for i, t in enumerate(clean):
+        room = n - len(out) - sum(min(len(u), max(1, n // 10)) for u in clean[i + 1:])
+        room = max(0, min(len(t), room if i < len(clean) - 1 else n - len(out)))
+        if room >= len(t):
+            out += t
+            continue
+        if room <= 0:
+            continue
+        c = curs.get(str(i)) if isinstance(curs.get(str(i)), str) else ''
+        j = next((k for k, w in enumerate(t) if w > c), 0)
+        take = (t[j:] + t[:j])[:room]
+        curs[str(i)] = take[-1]
+        out += take
+    return out
+
+
 # ---------------------------------------------------------------- Blockscout (per wallet, no key)
 BLOCKSCOUT = {'Ethereum': 'https://eth.blockscout.com'}
+BS_BONUS = (6 * 3600, 2 * 3600, 0)      # proven, other teams, rings: how much sooner each comes round again
 
 
-def scan_blockscout(chain, wallets, st, newmoves):
+def blockscout_order(tiers, scanned):
+    """least recently scanned first, with proven teams and then other teams coming round sooner than rings"""
+    order, seen = [], set()
+    for i, t in enumerate(tiers):
+        for w in t:
+            if w not in seen:
+                seen.add(w)
+                order.append((scanned.get(w, 0) - BS_BONUS[min(i, len(BS_BONUS) - 1)], w))
+    order.sort()
+    return [w for _, w in order]
+
+
+def scan_blockscout(chain, wallets, st, newmoves, tiers=None):
     host = BLOCKSCOUT[chain]
     cur = st.setdefault('bs', {}).setdefault(chain, {})
     last = cur.setdefault('last', {})
+    scanned = cur.get('scanned')                     # wallet -> when we last asked Blockscout about it
+    if not isinstance(scanned, dict):
+        scanned = cur['scanned'] = {}
     wset = set(wallets)
     done = fails = 0
     t_end = min(time.time() + 100, SLICE[0])
-    for w in sorted(wallets):
+    for w in blockscout_order([[x for x in t if x in wset] for t in (tiers or [])] + [sorted(wset)], scanned):
         if left() < SCAN_RESERVE / 2 or time.time() > t_end or fails >= 5:
             break
         try:
@@ -498,10 +712,15 @@ def scan_blockscout(chain, wallets, st, newmoves):
             fails += 1
             if fails == 1:
                 ERRORS.append(f'{chain} blockscout: {getattr(e, "code", type(e).__name__)}')
+            if getattr(e, 'code', None) in (401, 403):
+                break                                # blocked for this runner: no use asking 4 more times
             time.sleep(1)
             continue
         done += 1
-        since = last.get(w, NOW - 3 * 3600)
+        scanned[w] = NOW
+        # a wallet's turn now comes round every few passes: look back at most 6 h (as the Solana scan does), since
+        # older buys would be priced at today's market cap
+        since = max(last.get(w, NOW - 3 * 3600), NOW - 6 * 3600)
         newest = since
         agg = {}
         for it in (r or {}).get('items', []):
@@ -538,8 +757,13 @@ def scan_blockscout(chain, wallets, st, newmoves):
         newmoves.extend(agg.values())
         last[w] = newest
         time.sleep(1.0)
+    for w in [x for x in scanned if x not in wset]:
+        scanned.pop(w)
+    for w in [x for x in last if x not in wset]:
+        last.pop(w)
     cur['covered'] = done
     cur['of'] = len(wallets)
+    cur['ever'] = len(scanned)                       # wallets scanned at least once (should climb to 'of')
     cur['at'] = NOW
 
 
@@ -554,6 +778,7 @@ def bsc_contracts(st, moves, chain='BSC'):
         if left() < 200:
             break
         r = GT.get(path)
+        SIDE_LISTS.append((chain, r))              # the same lists feed discovery and mining (no second call)
         for p in (r or {}).get('data', []):
             base = (p.get('relationships', {}).get('base_token', {}).get('data', {}) or {}).get('id', '')
             if base:
@@ -693,54 +918,256 @@ def scan_solana(wallets, st, newmoves, priority=(), deadline=None):
 
 
 # ---------------------------------------------------------------- discovery
-DISC_PATHS = ['trending_pools?duration=5m&page=1', 'trending_pools?duration=1h&page=1', 'new_pools?page=1',
-              'trending_pools?duration=6h&page=1', 'trending_pools?duration=24h&page=1', 'new_pools?page=2']
+# GeckoTerminal lists, in rotation order per chain. The two hottest lists (new pools page 1, trending 5m page 1)
+# come round every third slot; deeper pages and the 24h tx-count / volume rankings fill the others, so a runner
+# that only shows on page 2-3, or only in the tx-count ranking, is still seen within a few passes.
+_HOT = ['new_pools?page=1', 'trending_pools?duration=5m&page=1']
+_DEEP = ['trending_pools?duration=1h&page=1', 'new_pools?page=2', 'trending_pools?duration=5m&page=2',
+         'trending_pools?duration=6h&page=1', 'pools?sort=h24_tx_count_desc&page=1', 'new_pools?page=3',
+         'trending_pools?duration=1h&page=2', 'trending_pools?duration=24h&page=1',
+         'pools?sort=h24_volume_usd_desc&page=1', 'trending_pools?duration=6h&page=2',
+         'trending_pools?duration=1h&page=3', 'pools?sort=h24_tx_count_desc&page=2',
+         'trending_pools?duration=5m&page=3', 'trending_pools?duration=24h&page=2']
+DISC_PATHS = []
+for _i, _p in enumerate(_DEEP):
+    if _i % 2 == 0:
+        DISC_PATHS.append(_HOT[(_i // 2) % 2])
+    DISC_PATHS.append(_p)
+DISC_WEIGHT = {'Solana': 5, 'BSC': 3, 'Base': 3, 'Robinhood': 1, 'Ethereum': 1}   # share of list calls
 DISC_MIN_MC = 500_000
 DISC_MAX_AGE = 7 * 86400
+CAND_MIN_MC = 30_000    # a token seen anywhere at $30K+ is tracked (cheap refreshes) until it crosses $500K or ages out
+CAND_MAX_AGE = 48 * 3600
+CAND_CAP = 2500
+DSTATS = {}             # discovery / mining counters for this pass, written to meta.json
 
 
 SLICE = [0.0]           # end time of the current chain's share of the pass
 FRESH = []              # (chain, ca, pool, created, mc) seen this pass on GeckoTerminal's new / trending lists
+SIDE_LISTS = []         # (chain, GT list response) fetched by other parts of the pass (BSC / Base contract lists)
+
+
+def _stat(k, n=1):
+    DSTATS[k] = DSTATS.get(k, 0) + n
+
+
+def _iso(s):
+    try:
+        return int(dt.datetime.fromisoformat(s.replace('Z', '+00:00')).timestamp())
+    except Exception:
+        return None
+
+
+def _is_base(sym):
+    s = (sym or '?').strip().upper()
+    return s in BASE_SYMBOLS or 'USD' in s
+
+
+def _gt_pool_row(chain, p):
+    """One GeckoTerminal pool -> dict(ca, mc, created, pool, liq, sym, price) for its base token, or None."""
+    if not isinstance(p, dict):
+        return None
+    a = p.get('attributes') or {}
+    base = (((p.get('relationships') or {}).get('base_token') or {}).get('data') or {}).get('id') or ''
+    ca = base.split('_', 1)[-1]
+    if not ca:
+        return None
+    return dict(ca=ca if chain == 'Solana' else ca.lower(),
+                mc=_f(a.get('market_cap_usd')) or _f(a.get('fdv_usd')) or 0,
+                created=_iso(a.get('pool_created_at') or ''), pool=a.get('address'),
+                liq=_f(a.get('reserve_in_usd')), sym=html.unescape((a.get('name') or '?').split(' / ')[0].strip())[:24],
+                price=_f(a.get('base_token_price_usd')))
+
+
+def note_cand(cand, chain, x, src, now):
+    """Track a token seen at $30K+ (any list, any source). Keeps the time and market cap of the first sighting."""
+    key = f"{chain}|{x['ca']}"
+    mc, cr = x.get('mc') or 0, x.get('created')
+    c = cand.get(key)
+    if c is None:
+        if mc < CAND_MIN_MC or (cr and now - cr > CAND_MAX_AGE) or len(cand) >= CAND_CAP:
+            return None
+        if x.get('liq') is not None and x['liq'] < 3000:
+            return None
+        c = cand[key] = dict(ts0=now, mc0=round(mc), src=src, created=cr, pool=x.get('pool'), sym=x.get('sym'),
+                             ath=0, ath_ts=now, at=0)
+        _stat('cand_new')
+    c['at'] = now
+    if mc:
+        c['mc'] = round(mc)
+        if mc > (c.get('ath') or 0):
+            c['ath'], c['ath_ts'] = round(mc), now
+    for f in ('liq', 'price', 'sym'):
+        if x.get(f):
+            c[f] = x[f]
+    if cr and (not c.get('created') or cr < c['created']):
+        c['created'] = cr
+    if x.get('pool') and (not c.get('pool') or (x.get('liq') or 0) > 2 * (c.get('liq') or 0)):
+        c['pool'] = x['pool']
+    return c
+
+
+def promote(disc, cand, chain, x, now):
+    """A token past $500K joins discovery. first_seen = when we first saw it past $500K; first_sight / _mc = when
+    and at what market cap we first saw it at all (so 'found it too late' is measurable)."""
+    mc = x.get('mc') or 0
+    if mc < DISC_MIN_MC or mc > 2_000_000_000 or _is_base(x.get('sym')):
+        return
+    if x.get('created') and now - x['created'] > DISC_MAX_AGE:
+        return
+    key = f"{chain}|{x['ca']}"
+    c = cand.get(key) or {}
+    row = disc.get(key)
+    if row is None:
+        row = dict(chain=chain, ca=x['ca'], first_seen=now)
+        _stat('promoted')
+    if c and not row.get('first_sight'):
+        row.update(first_sight=c.get('ts0'), first_sight_mc=c.get('mc0'), found_by=c.get('src'))
+        c['promoted'] = c.get('promoted') or now
+    row.update(sym=x.get('sym') or row.get('sym') or '?', mc=mc, ath=max(mc, row.get('ath') or 0), seen=NOW)
+    if x.get('pool') and not row.get('pool'):
+        row['pool'] = x['pool']
+    if x.get('created') and not row.get('created'):
+        row['created'] = x['created']
+    disc[key] = row
+
+
+def ingest(chain, rows, disc, cand, fresh, src, now):
+    for x in rows:
+        if not x or _is_base(x.get('sym')):
+            continue
+        mc, cr = x.get('mc') or 0, x.get('created')
+        if cr and now - cr < 12 * 3600 and (x.get('liq') or 0) >= 5000 and mc >= 20_000 and x.get('pool'):
+            fresh.append((chain, x['ca'], x['pool'], cr, mc))      # young pools with real money: mining candidates
+        note_cand(cand, chain, x, src, now)
+        promote(disc, cand, chain, x, now)
+
+
+def _next_path(rot, chain):
+    k = rot.get(chain, 0)
+    rot[chain] = (k + 1) % len(DISC_PATHS)
+    return DISC_PATHS[k % len(DISC_PATHS)]
+
+
+def gt_list(chain, path, disc, cand, fresh):
+    r = GT.get(f'/networks/{GT_NET[chain]}/{path}')
+    data = (r or {}).get('data') if isinstance(r, dict) else None
+    _stat('gt_lists')
+    if not isinstance(data, list):
+        return 0
+    now = int(time.time())
+    ingest(chain, [_gt_pool_row(chain, p) for p in data], disc, cand, fresh, 'gt:' + path.split('?')[0], now)
+    return len(data)
 
 
 def discover(chain, disc, st):
-    """Collect tokens on this chain that are past $500K: two GeckoTerminal lists per pass, rotating through
-    trending (5m/1h/6h/24h) and new pools, so over a few passes every list is covered."""
-    net = GT_NET[chain]
-    rot = st.setdefault('disc_rot', {})
-    k = rot.get(chain, 0)
-    rot[chain] = (k + 2) % len(DISC_PATHS)
-    for path in (DISC_PATHS[k % len(DISC_PATHS)], DISC_PATHS[(k + 1) % len(DISC_PATHS)]):
+    """Before the chain scans: two GeckoTerminal lists for this chain from the rotation (the discovery worker
+    goes on through the rest of the rotation while the chains are scanned)."""
+    rot = st.setdefault('disc_rot2', {})
+    cand = st.setdefault('cand', {})
+    for _ in range(2):
         if left() < 60:
             return
-        r = GT.get(f'/networks/{net}/{path}')
-        for p in (r or {}).get('data', []):
-            a = p.get('attributes', {})
-            mc = _f(a.get('market_cap_usd')) or _f(a.get('fdv_usd')) or 0
-            try:                                     # young pools with real money in them: candidates for mining
-                cr = int(dt.datetime.fromisoformat(a['pool_created_at'].replace('Z', '+00:00')).timestamp())
-                b0 = ((p.get('relationships', {}).get('base_token', {}).get('data', {}) or {}).get('id', '')
-                      .split('_', 1)[-1])
-                if NOW - cr < 12 * 3600 and (_f(a.get('reserve_in_usd')) or 0) >= 5000 and mc >= 20_000 and b0:
-                    FRESH.append((chain, b0 if chain == 'Solana' else b0.lower(), a.get('address'), cr, mc))
-            except Exception:
-                pass
-            if mc < DISC_MIN_MC or mc > 2_000_000_000:
+        gt_list(chain, _next_path(rot, chain), disc, cand, FRESH)
+
+
+# ---------------------------------------------------------------- DexScreener (free, no key; 60-300 calls/min)
+# Not reachable from the dev container, so everything is defensive: 10 s timeouts, schema checks, and after three
+# failures in a row it is switched off for the rest of the pass. Set DEXSCREENER=0 to switch it off entirely.
+DS_CHAIN = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'ethereum'}
+DS_CHAIN_R = {v: k for k, v in DS_CHAIN.items()}
+
+
+class DS:
+    base = 'https://api.dexscreener.com'
+    gap = 0.4
+    last = 0.0
+    calls = 0
+    fails = 0
+    off = os.environ.get('DEXSCREENER', '1') == '0'
+
+    @classmethod
+    def ok(cls):
+        return not cls.off and cls.fails < 3
+
+    @classmethod
+    def get(cls, path):
+        if not cls.ok():
+            return None
+        wait = cls.gap - (time.time() - cls.last)
+        if wait > 0:
+            time.sleep(wait)
+        cls.last = time.time()
+        cls.calls += 1
+        try:
+            r = http(cls.base + path, timeout=10)
+            cls.fails = 0
+            return r
+        except urllib.error.HTTPError as e:
+            cls.fails += 1
+            if e.code == 429:
+                time.sleep(3)
+        except Exception:
+            cls.fails += 1
+        if not cls.ok():
+            ERRORS.append(f'dexscreener off this pass ({path[:40]})')
+        return None
+
+
+def ds_seeds():
+    """(chain, token) pairs from DexScreener's latest token profiles and boosts: fresh launches that are being
+    promoted right now, often before they reach GeckoTerminal's trending lists."""
+    out = []
+    for path in ('/token-profiles/latest/v1', '/token-boosts/latest/v1', '/token-boosts/top/v1'):
+        r = DS.get(path)
+        if isinstance(r, dict):
+            r = r.get('data') or r.get('pairs') or []
+        if not isinstance(r, list):
+            continue
+        for x in r[:200]:
+            if not isinstance(x, dict):
                 continue
-            sym0 = (a.get('name') or '?').split(' / ')[0].strip().upper()
-            if sym0 in BASE_SYMBOLS or 'USD' in sym0:
-                continue
-            base = (p.get('relationships', {}).get('base_token', {}).get('data', {}) or {}).get('id', '')
-            ca = base.split('_', 1)[-1]
-            if not ca:
-                continue
-            if chain != 'Solana':
-                ca = ca.lower()
-            key = f'{chain}|{ca}'
-            row = disc.get(key) or dict(chain=chain, ca=ca, first_seen=NOW)
-            row.update(sym=html.unescape((a.get('name') or '?').split(' / ')[0])[:24],
-                       mc=mc, ath=max(mc, row.get('ath') or 0), seen=NOW)
-            disc[key] = row
+            chain = DS_CHAIN_R.get(str(x.get('chainId') or '').lower())
+            ca = x.get('tokenAddress')
+            if chain and isinstance(ca, str) and 20 <= len(ca) <= 64:
+                out.append((chain, ca if chain == 'Solana' else ca.lower()))
+    return list(dict.fromkeys(out))
+
+
+def ds_tokens(chain, cas):
+    """Best pair per token (most liquidity) from DexScreener /tokens/v1/{chain}/{up to 30 addresses}."""
+    if chain not in DS_CHAIN or not cas:
+        return []
+    r = DS.get(f"/tokens/v1/{DS_CHAIN[chain]}/{','.join(cas[:30])}")
+    if isinstance(r, dict):
+        r = r.get('pairs')
+    if not isinstance(r, list):
+        return []
+    want = set(cas)
+    best, made = {}, {}
+    for p in r:
+        if not isinstance(p, dict):
+            continue
+        bt = p.get('baseToken') or {}
+        ca = bt.get('address') if isinstance(bt, dict) else None
+        if not isinstance(ca, str):
+            continue
+        ca = ca if chain == 'Solana' else ca.lower()
+        if ca not in want:
+            continue                               # the token is the quote side of this pair
+        liq = _f((p.get('liquidity') or {}).get('usd')) if isinstance(p.get('liquidity'), dict) else None
+        cr = p.get('pairCreatedAt')
+        row = dict(ca=ca, mc=_f(p.get('marketCap')) or _f(p.get('fdv')) or 0, liq=liq,
+                   created=int(cr / 1000) if isinstance(cr, (int, float)) and cr > 1e12 else None,
+                   pool=p.get('pairAddress'), sym=html.unescape(str(bt.get('symbol') or '?'))[:24],
+                   price=_f(p.get('priceUsd')))
+        if row['created']:
+            made[ca] = min(made.get(ca) or row['created'], row['created'])   # token age = its oldest pair
+        if ca not in best or (liq or 0) > (best[ca].get('liq') or 0):
+            best[ca] = row
+    for ca, row in best.items():
+        row['created'] = made.get(ca) or row['created']
+    return list(best.values())
 
 
 def evm_backfill(chain, ca, created, wallets, st):
@@ -1235,6 +1662,7 @@ def risk_tokens(moves, gmap, tokens):
     """Per token: a KOL dump ring touched it in the last 24h, or watched wallets dumped $2K+ of it in the last
     6h without ever buying it."""
     RISK_TOK.clear()
+    WARN_TOK.clear()
     if not moves:
         return
     t0 = min(m['ts'] for m in moves)
@@ -1246,6 +1674,11 @@ def risk_tokens(moves, gmap, tokens):
             why = f'dump-ring / insider wallets active ({ring[0]})'
             if why not in RISK_TOK.setdefault(k, []):
                 RISK_TOK[k].append(why)
+        flg = [gmap[g] for g in m['groups'] if g in gmap and gmap[g].get('flag') and gmap[g].get('kind') != 'ring']
+        if flg and m['side'] == 'buy' and NOW - m['ts'] < 86400:
+            why = f"flagged team buying ({flg[0].get('nick') or flg[0]['id']}: {flg[0]['flag']})"
+            if not any(x.startswith('flagged team buying') for x in WARN_TOK.setdefault(k, [])):
+                WARN_TOK[k].append(why)             # a warning on the token, not a block: shown, never pushed alone
         key = (m['wallet'], k)
         if m['side'] in ('buy', 'internal'):
             got.add(key)
@@ -1260,6 +1693,439 @@ def risk_tokens(moves, gmap, tokens):
 
 # ---------------------------------------------------------------- team mining: find teams we do not watch yet
 MINE_MIN_USD = 50
+MINE_CAP = 1000         # young tokens followed for mining at once (was 400 and always full)
+MINE_BUYS = 200         # earliest buyers kept per token
+
+
+def _mine_iv(t, now):
+    """Seconds between trade polls: the first hours matter most (the trades list only holds the latest 300)."""
+    age = now - (t.get('created') or now)
+    iv = 100 if age < 3600 else 180 if age < 3 * 3600 else 300 if age < 6 * 3600 else 600
+    return max(60, iv // 2) if t.get('gap') else iv
+
+
+def mine_due(toks, now, n):
+    """The n tokens most in need of a trade poll: youngest bucket first, then the biggest."""
+    due = []
+    for k, t in toks.items():
+        age = now - (t.get('created') or now)
+        if age >= 12 * 3600 or t.get('dead') or not t.get('pool'):
+            continue
+        if now - (t.get('at') or 0) >= _mine_iv(t, now):
+            due.append((0 if age < 3600 else 1 if age < 3 * 3600 else 2 if age < 6 * 3600 else 3,
+                        -(t.get('peak') or 0), k))
+    due.sort()
+    return [k for _, _, k in due[:n]]
+
+
+def mine_poll(key, t, info, min_usd=MINE_MIN_USD):
+    """One GeckoTerminal trades call for a young token: new buyers ($50+) with the market cap they paid, a new
+    peak if a trade printed one. Notes a gap when the 300-trade window no longer reaches back to the last poll."""
+    chain, ca = key.split('|', 1)
+    now = int(time.time())
+    t['at'] = now
+    r = GT.get(f"/networks/{GT_NET[chain]}/pools/{t['pool']}/trades?trade_volume_in_usd_greater_than={min_usd}")
+    _stat('mine_polls')
+    data = (r or {}).get('data') if isinstance(r, dict) else None
+    if not isinstance(data, list):
+        return 0
+    supply = t.get('sup') or ((info['mc'] / info['price']) if info.get('mc') and info.get('price') else None)
+    if supply:
+        t['sup'] = supply
+    new, oldest, newest = 0, None, 0
+    for d in sorted(data, key=lambda d: (d.get('attributes') or {}).get('block_timestamp') or ''):
+        a = d.get('attributes') or {}
+        ta = (a.get('to_token_address') or '') if a.get('kind') == 'buy' else (a.get('from_token_address') or '')
+        if (ta if chain == 'Solana' else ta.lower()) != ca:
+            continue
+        ts = _iso(a.get('block_timestamp') or '')
+        if not ts:
+            continue
+        oldest = ts if oldest is None else min(oldest, ts)
+        newest = max(newest, ts)
+        px = _f(a.get('price_to_in_usd') if a.get('kind') == 'buy' else a.get('price_from_in_usd'))
+        mc_at = px * supply if px and supply else None
+        if mc_at and mc_at > (t.get('peak') or 0):
+            t['peak'], t['peak_ts'] = mc_at, ts
+        if a.get('kind') != 'buy' or (_f(a.get('volume_in_usd')) or 0) < min_usd:
+            continue
+        w = a.get('tx_from_address') or ''
+        w = w if chain == 'Solana' else w.lower()
+        if not w or not mc_at:
+            continue
+        if w not in t['buys'] and len(t['buys']) < MINE_BUYS:
+            t['buys'][w] = [ts, round(_f(a.get('volume_in_usd')) or 0), round(mc_at)]
+            new += 1
+        elif w in t['buys'] and ts < t['buys'][w][0]:
+            t['buys'][w] = [ts, round(_f(a.get('volume_in_usd')) or 0), round(mc_at)]
+    last = t.get('last_tr') or 0
+    if len(data) >= 290 and last and oldest and oldest > last:
+        t['gap'] = (t.get('gap') or 0) + 1          # trades were lost between polls: poll this one twice as often
+        _stat('mine_gaps')
+    elif t.get('gap') and len(data) < 200:
+        t['gap'] = 0
+    t['last_tr'] = max(last, newest)
+    t['sym'] = info.get('sym') or t.get('sym') or ''
+    mc = info.get('mc')
+    if mc and t.get('peak') and NOW - (t.get('created') or NOW) > 3600 and mc < 0.2 * t['peak'] and mc < 30_000:
+        t['dead'] = 1                                # rugged / dead: stop spending calls, still scored at 24h
+    _stat('mine_new_buyers', new)
+    return new
+
+
+def mine_admit(toks, fresh, scored):
+    """New young tokens join mining; when full, dead or buyer-less tokens older than 6h make room."""
+    now = int(time.time())
+    for chain, ca, pool, cr, mc in fresh:
+        key = f'{chain}|{ca}'
+        if key in toks or key in scored or not pool:
+            continue
+        if len(toks) >= MINE_CAP:
+            drop = [k for k, v in toks.items() if (v.get('dead') or not v.get('buys'))
+                    and now - (v.get('created') or now) > 6 * 3600]
+            if not drop:
+                break
+            toks.pop(min(drop, key=lambda k: toks[k].get('created') or 0))
+        toks[key] = dict(pool=pool, created=cr, at=0, buys={}, peak=mc, peak_ts=now, sym='')
+        _stat('mine_admitted')
+
+
+# ---------------------------------------------------------------- earliest buyers on-chain (EVM)
+def evm_early_buyers(chain, ca, c, budget_s=15):
+    """The first ~200 wallets that received this token from its pool / launch curve, read straight from the chain
+    (Transfer logs with the token as address filter, forward from the block the pool was created in). Works for
+    any token age, so runners we only found at $500K+ still give their real early buyers. Resumable: progress is
+    kept in c['eb']. Returns True when finished."""
+    eb = c.setdefault('eb', {})
+    if eb.get('fin'):
+        return True
+    cfg = EVM[chain]
+    rpc = RPC(chain, cfg['rpcs'], gap=0.25)          # gentle: the chain scans use the same public nodes meanwhile
+    t_end = time.time() + budget_s
+    created = c.get('created')
+    if not created:
+        eb['fin'] = 'no age'
+        return True
+
+    def bts(bn):
+        return int(rpc.call('eth_getBlockByNumber', [hex(bn), False])['timestamp'], 16)
+    try:
+        if 'next' not in eb:
+            head = int(rpc.call('eth_blockNumber', []), 16)
+            hts = bts(head)
+            bs = cfg['block_s']
+            start = max(0, head - int((hts - created) / bs) - 200)
+            for _ in range(3):                       # block time in the config may be off: check and step back
+                sts = bts(start)
+                if sts <= created + 30:
+                    break
+                bs = max(0.02, (hts - sts) / max(1, head - start))
+                start = max(0, start - int((sts - created) / bs * 1.1) - 200)
+            sts = bts(start)
+            bs = max(0.02, (hts - sts) / max(1, head - start))
+            eb.update(next=start, b0=start, t0=sts, bs=bs, head=head,
+                      end=min(head, start + int(6 * 3600 / bs)), rng=2000, rcv={}, snd={})
+    except Exception as e:
+        eb['err'] = (eb.get('err') or 0) + 1
+        if eb['err'] >= 3:
+            eb['fin'] = 'rpc'
+        _stat('eb_err')
+        return bool(eb.get('fin'))
+    rcv, snd = eb['rcv'], eb['snd']
+    zero = '0x' + '0' * 40
+    while eb['next'] <= eb['end'] and len(rcv) < 600 and time.time() < t_end and left() > 40:
+        b, e = eb['next'], min(eb['end'], eb['next'] + eb['rng'] - 1)
+        try:
+            logs = rpc.call('eth_getLogs', [{'fromBlock': hex(b), 'toBlock': hex(e), 'address': ca,
+                                             'topics': [TRANSFER]}]) or []
+            _stat('eb_calls')
+        except Exception as ex:
+            msg = str(ex).lower()
+            if eb['rng'] > 50 and any(x in msg for x in ('range', 'too many', 'exceed', 'large', 'limit',
+                                                          'results', 'allowed', 'response size')):
+                eb['rng'] = max(50, eb['rng'] // 4)
+                continue
+            eb['err'] = (eb.get('err') or 0) + 1
+            if eb['err'] >= 4:
+                eb['fin'] = 'rpc'
+            break
+        for l in logs:
+            tp = l.get('topics') or []
+            if len(tp) != 3:
+                continue
+            frm, to = '0x' + tp[1][-40:], '0x' + tp[2][-40:]
+            if frm == zero or to == zero or to == ca:
+                continue
+            try:
+                bn = int(l['blockNumber'], 16)
+            except Exception:
+                continue
+            s = snd.setdefault(frm, [])
+            if to not in s and len(s) < 12:
+                s.append(to)
+            if to not in rcv and len(rcv) < 600:
+                rcv[to] = [bn, frm]
+        eb['next'] = e + 1
+        eb['rng'] = min(eb['rng'] * 2, 20000) if len(logs) < 2000 else eb['rng']
+    if eb['next'] > eb['end'] or len(rcv) >= 600:
+        eb['fin'] = 'ok'
+    return bool(eb.get('fin'))
+
+
+def early_buyers_tok(chain, ca, c):
+    """Finished c['eb'] -> a mining token entry: buyers = wallets the pool / curve / router sent the token to,
+    each with the market cap at its block (1-minute candles from GeckoTerminal, one call)."""
+    eb = c.get('eb') or {}
+    rcv, snd = eb.get('rcv') or {}, eb.get('snd') or {}
+    liq = {s for s, rs in snd.items() if len(rs) >= 8}          # pools, curves, routers: they send to many wallets
+    if not liq and snd:
+        liq = {max(snd, key=lambda s: len(snd[s]))}
+    buys = sorted((v[0], w) for w, v in rcv.items() if v[1] in liq and w not in liq)[:MINE_BUYS]
+    if not buys or not c.get('pool') or not c.get('price') or not c.get('mc'):
+        return None
+    supply = c['mc'] / c['price']
+    created = c.get('created') or eb['t0']
+    r = GT.get(f"/networks/{GT_NET[chain]}/pools/{c['pool']}/ohlcv/minute?aggregate=1&limit=1000"
+               f"&before_timestamp={int(created) + 60000}&currency=usd&token={ca}")
+    _stat('eb_ohlcv')
+    cl = ((((r or {}).get('data') or {}).get('attributes') or {}).get('ohlcv_list') or []) if isinstance(r, dict) else []
+    cl = [x for x in cl if isinstance(x, list) and len(x) >= 5]
+    if not cl:
+        return None
+    cl.sort()
+    first = cl[0]
+    out = {}
+    for bn, w in buys:
+        ts = int(eb['t0'] + (bn - eb['b0']) * eb['bs'])
+        px = price_at(cl, ts) if ts >= first[0] else first[1]   # bought on the curve before the pool: no cheaper
+        if px:
+            out[w] = [ts, 0, round(px * supply)]
+    hi = max(cl, key=lambda x: x[2])
+    peak, pts = hi[2] * supply, hi[0]
+    if (c.get('ath') or 0) > peak:
+        peak, pts = c['ath'], c.get('ath_ts') or NOW
+    _stat('eb_tokens')
+    return dict(pool=c['pool'], created=int(created), at=int(time.time()), buys=out, peak=peak, peak_ts=pts,
+                sym=c.get('sym') or '', src='chain', sup=supply)
+
+
+# ---------------------------------------------------------------- discovery worker (runs while chains are scanned)
+class DiscWorker(threading.Thread):
+    """GeckoTerminal sat idle for most of each pass (about 60 calls in 490 s, under a quarter of the free limit),
+    because the chain scans only use RPCs. This thread spends that idle budget while the chains are scanned:
+    more discovery lists, cheap candidate refreshes (DexScreener first), trade polls for young tokens, and
+    on-chain earliest buyers of EVM runners. It works on its own copies; main() merges them after join(), so a
+    worker that overruns can never corrupt state."""
+    MAX_GT = 140                                   # hard cap on GeckoTerminal calls by this thread per pass
+
+    def __init__(self, st, mine, tokens, stop_at):
+        super().__init__(daemon=True)
+        self.stop_at = stop_at
+        self.halt = threading.Event()
+        self.rot = dict(st.get('disc_rot2') or {})
+        self.cand = json.loads(json.dumps(st.get('cand') or {}))
+        self.toks = json.loads(json.dumps(mine.get('tok') or {}))
+        self.scored = dict(mine.get('scored') or {})
+        self.tokens = {}                           # fresh GT token_info rows (merged into the main cache)
+        self.snap = {k: v for k, v in list(tokens.items()) if k.split('|', 1)[0] in GT_NET}
+        self.disc, self.fresh = {}, []
+        self.gt0, self.gt_used, self.done, self.err = GT.calls, 0, False, None
+        self.credit = {c: 0.0 for c in DISC_WEIGHT}
+
+    def alive(self):
+        return not self.halt.is_set() and time.time() < self.stop_at and left() > SCAN_RESERVE / 2 \
+            and GT.calls - self.gt0 < self.MAX_GT
+
+    def info(self, key):
+        i = self.tokens.get(key) or self.snap.get(key)
+        if i and i.get('mc') and i.get('price'):
+            return i
+        c = self.cand.get(key) or {}                 # price + market cap from the list / DexScreener row
+        if c.get('mc') and c.get('price'):
+            return dict(mc=c['mc'], price=c['price'], sym=c.get('sym'))
+        return i or {}
+
+    def run(self):
+        try:
+            self._run()
+        except Exception as e:
+            self.err = f'{type(e).__name__} {str(e)[:80]}'
+        self.done = True
+
+    def _pick_chain(self):                         # smooth weighted round robin over the chains
+        for c, w in DISC_WEIGHT.items():
+            self.credit[c] += w
+        c = max(self.credit, key=self.credit.get)
+        self.credit[c] -= sum(DISC_WEIGHT.values())
+        return c
+
+    def _seed(self):
+        if not DS.ok():
+            return
+        seeds = [s for s in ds_seeds() if f'{s[0]}|{s[1]}' not in self.cand]
+        _stat('ds_seeds', len(seeds))
+        by = {}
+        for chain, ca in seeds:
+            by.setdefault(chain, []).append(ca)
+        for chain, cas in by.items():
+            for i in range(0, min(len(cas), 90), 30):
+                if not self.alive():
+                    return
+                ingest(chain, ds_tokens(chain, cas[i:i + 30]), self.disc, self.cand, self.fresh, 'dexscreener',
+                       int(time.time()))
+
+    def _refresh_due(self, now):
+        due = {}
+        for k, c in self.cand.items():
+            age = now - (c.get('created') or c.get('ts0') or now)
+            iv = 180 if age < 6 * 3600 else 360 if age < 24 * 3600 else 900
+            if now - (c.get('at') or 0) >= iv and not (c.get('promoted') and c.get('eb', {}).get('fin')
+                                                       and age > 24 * 3600):
+                due.setdefault(k.split('|', 1)[0], []).append((c.get('at') or 0, k.split('|', 1)[1]))
+        return {ch: [ca for _, ca in sorted(v)] for ch, v in due.items()}
+
+    def _refresh(self, gt_ok):
+        """Re-price tracked candidates: DexScreener (30 per call, free of the GT budget); GeckoTerminal
+        tokens/multi (30 per call) for Robinhood or when DexScreener is down."""
+        now = int(time.time())
+        n_gt = 0
+        for chain, cas in self._refresh_due(now).items():
+            for i in range(0, min(len(cas), 300), 30):
+                if not self.alive():
+                    return n_gt
+                chunk = cas[i:i + 30]
+                rows = ds_tokens(chain, chunk) if DS.ok() and chain in DS_CHAIN else None
+                if rows is None or (not rows and not DS.ok()):
+                    if not gt_ok or n_gt >= 2:
+                        break
+                    n_gt += 1
+                    token_info(chain, chunk, self.tokens)
+                    _stat('gt_refresh')
+                    rows = []
+                    for ca in chunk:
+                        inf = self.tokens.get(f'{chain}|{ca}') or {}
+                        if inf.get('at') == NOW:
+                            rows.append(dict(ca=ca, mc=inf.get('mc') or 0, liq=inf.get('liq'),
+                                             created=inf.get('created'), pool=inf.get('pool'), sym=inf.get('sym'),
+                                             price=inf.get('price')))
+                else:
+                    _stat('ds_refresh')
+                for ca in chunk:                     # not listed any more / no answer: do not ask again this round
+                    c = self.cand.get(f'{chain}|{ca}')
+                    if c:
+                        c['at'] = now
+                ingest(chain, rows, self.disc, self.cand, self.fresh, 'refresh', now)
+                for x in rows:                       # a mined token's new high counts for its scoring
+                    t = self.toks.get(f"{chain}|{x['ca']}")
+                    if t and (x.get('mc') or 0) > (t.get('peak') or 0):
+                        t['peak'], t['peak_ts'] = x['mc'], now
+                    if t and x.get('mc') and x.get('price'):
+                        t['sup'] = x['mc'] / x['price']
+        return n_gt
+
+    def _early(self, t_budget):
+        """On-chain earliest buyers of EVM tokens that crossed $500K within 48h of launch."""
+        t_end = time.time() + t_budget
+        now = int(time.time())
+        todo = sorted((k for k, c in self.cand.items() if k.split('|', 1)[0] in EVM and (c.get('ath') or 0) >= DISC_MIN_MC
+                       and now - (c.get('created') or now) < CAND_MAX_AGE and not (c.get('eb') or {}).get('used')
+                       and k not in self.scored), key=lambda k: -(self.cand[k].get('ath') or 0))
+        for k in todo[:6]:
+            if time.time() > t_end or not self.alive():
+                return
+            chain, ca = k.split('|', 1)
+            c = self.cand[k]
+            if not evm_early_buyers(chain, ca, c, budget_s=min(15, t_end - time.time())):
+                continue
+            c['eb']['used'] = 1
+            tok = early_buyers_tok(chain, ca, c) if c['eb'].get('fin') == 'ok' else None
+            c['eb'] = dict(fin=c['eb'].get('fin'), used=1)        # drop the raw logs: state stays small
+            if not tok:
+                continue
+            old = self.toks.get(k)
+            if old:                                  # merge with what the trade polls already saw
+                for w, v in tok['buys'].items():
+                    if w not in old['buys']:             # a trade-poll row (real usd) is never replaced
+                        old['buys'][w] = v
+                if len(old['buys']) > MINE_BUYS:
+                    old['buys'] = dict(sorted(old['buys'].items(), key=lambda kv: kv[1][0])[:MINE_BUYS])
+                if tok['peak'] > (old.get('peak') or 0):
+                    old['peak'], old['peak_ts'] = tok['peak'], tok['peak_ts']
+                old['src'] = 'chain+trades'
+            else:
+                self.toks[k] = tok
+
+    def _run(self):
+        mine_admit(self.toks, list(FRESH), self.scored)     # what the lists before the chain scans found
+        self._seed()
+        t_seed = time.time()
+        early_left = 60.0                          # seconds of on-chain early-buyer work per pass
+        k = 0
+        while self.alive():
+            k += 1
+            now = int(time.time())
+            if DS.ok() and time.time() - t_seed > 120:
+                self._seed()
+                t_seed = time.time()
+            slot = k % 5                             # of every 5 GT calls: 2 lists, 2 trade polls, 1 refresh/early
+            if slot in (1, 3):
+                chain = self._pick_chain()
+                gt_list(chain, _next_path(self.rot, chain), self.disc, self.cand, self.fresh)
+                mine_admit(self.toks, self.fresh, self.scored)
+            elif slot in (2, 4):
+                due = mine_due(self.toks, now, 1)
+                if due:
+                    key = due[0]
+                    mine_poll(key, self.toks[key], self.info(key))
+                else:
+                    chain = self._pick_chain()
+                    gt_list(chain, _next_path(self.rot, chain), self.disc, self.cand, self.fresh)
+            else:
+                self._refresh(gt_ok=True)
+                if early_left > 5:
+                    t0 = time.time()
+                    self._early(min(early_left, 25))
+                    early_left -= time.time() - t0
+            time.sleep(0.6)                          # leave GT slots for the main thread (and a 429 margin)
+        self.gt_used = GT.calls - self.gt0
+
+    def merge(self, st, mine, tokens, disc):
+        """Main thread, after join(): adopt the worker's copies."""
+        st['disc_rot2'] = self.rot
+        st['cand'] = self.cand
+        mine['tok'] = self.toks
+        for k, v in self.tokens.items():
+            if v.get('at') == NOW:
+                old = tokens.get(k) or {}
+                v['peak'] = max(old.get('peak') or 0, v.get('peak') or 0) or None
+                if old.get('created') and (not v.get('created') or old['created'] < v['created']):
+                    v['created'] = old['created']
+                tokens[k] = v
+        for k, r in self.disc.items():
+            if k in disc:
+                d = disc[k]
+                for f in ('first_sight', 'first_sight_mc', 'found_by', 'pool', 'created'):
+                    if r.get(f) and not d.get(f):
+                        d[f] = r[f]
+                d.update(sym=r.get('sym') or d.get('sym'), mc=r['mc'], ath=max(r.get('ath') or 0, d.get('ath') or 0),
+                         seen=NOW)
+            else:
+                disc[k] = r
+        FRESH.extend(self.fresh)
+
+
+def prune_cand(st):
+    st.pop('disc_rot', None)                         # rotation of the old 6-list discovery
+    now = int(time.time())
+    cand = st.get('cand') or {}
+    for k in list(cand):
+        c = cand[k]
+        age = now - (c.get('created') or c.get('ts0') or now)
+        if age > CAND_MAX_AGE + 3600 or (age > 6 * 3600 and (c.get('mc') or 0) < 15_000 and not c.get('promoted')):
+            cand.pop(k)
+    if len(cand) > CAND_CAP:
+        for k in sorted(cand, key=lambda k: (bool(cand[k].get('promoted')), cand[k].get('ath') or 0))[:len(cand) - CAND_CAP]:
+            cand.pop(k)
 
 
 def mine_trades(mine, tokens, watched):
@@ -1268,48 +2134,19 @@ def mine_trades(mine, tokens, watched):
     token later reached 2x its entry market cap (and at least $100K) after it bought. Wallets that hit again and
     again, and the wallets that buy alongside them in the same seconds, become auto-found teams."""
     toks = mine.setdefault('tok', {})
-    for chain, ca, pool, cr, mc in FRESH:
-        key = f'{chain}|{ca}'
-        if key not in toks and pool and len(toks) < 400:
-            toks[key] = dict(pool=pool, created=cr, at=0, buys={}, peak=mc, peak_ts=NOW, sym='')
-    young = [k for k, v in toks.items() if NOW - v['created'] < 12 * 3600 and NOW - v['at'] > 480]
-    young.sort(key=lambda k: toks[k]['at'])
-    young = young[:4 if left() < 60 else 10]          # a few every pass even when the pass is out of time
+    scored = mine.setdefault('scored', {})           # tokens already scored: never counted twice
+    mine_admit(toks, FRESH, scored)
+    young = mine_due(toks, int(time.time()), 4 if left() < 60 else 10)   # a few every pass even when out of time
     by_chain = {}
     for key in young:
-        if (tokens.get(key) or {}).get('at') != NOW:
+        if not toks[key].get('sup') and (tokens.get(key) or {}).get('at') != NOW:
             by_chain.setdefault(key.split('|', 1)[0], []).append(key.split('|', 1)[1])
     for chain, cas in by_chain.items():               # price + supply, to turn each trade into a market cap
         token_info(chain, cas, tokens)
     for key in young:
-        chain, ca = key.split('|', 1)
-        t = toks[key]
-        t['at'] = NOW
-        r = GT.get(f"/networks/{GT_NET[chain]}/pools/{t['pool']}/trades?trade_volume_in_usd_greater_than={MINE_MIN_USD}")
-        info = tokens.get(key) or {}
-        supply = (info['mc'] / info['price']) if info.get('mc') and info.get('price') else None
-        for d in sorted((r or {}).get('data', []), key=lambda d: d.get('attributes', {}).get('block_timestamp', '')):
-            a = d.get('attributes', {})
-            ta = (a.get('to_token_address') or '') if a.get('kind') == 'buy' else (a.get('from_token_address') or '')
-            if (ta if chain == 'Solana' else ta.lower()) != ca:
-                continue
-            px = _f(a.get('price_to_in_usd') if a.get('kind') == 'buy' else a.get('price_from_in_usd'))
-            if not supply and px and t.get('peak') and info.get('price'):
-                supply = info['mc'] / info['price']
-            mc_at = px * supply if px and supply else None
-            try:
-                ts = int(dt.datetime.fromisoformat(a['block_timestamp'].replace('Z', '+00:00')).timestamp())
-            except Exception:
-                continue
-            if mc_at and mc_at > (t.get('peak') or 0):
-                t['peak'], t['peak_ts'] = mc_at, ts
-            if a.get('kind') != 'buy' or (_f(a.get('volume_in_usd')) or 0) < MINE_MIN_USD:
-                continue
-            w = a.get('tx_from_address') or ''
-            w = w if chain == 'Solana' else w.lower()
-            if w and w not in t['buys'] and len(t['buys']) < 200 and mc_at:
-                t['buys'][w] = [ts, round(_f(a.get('volume_in_usd')) or 0), round(mc_at)]
-        t['sym'] = info.get('sym') or t.get('sym') or ''
+        if left() < 15:
+            break
+        mine_poll(key, toks[key], tokens.get(key) or {})
     for key, t in toks.items():                      # every pass: the current market cap may be a new high
         info = tokens.get(key) or {}
         if info.get('mc') and info.get('at') == NOW and info['mc'] > (t.get('peak') or 0):
@@ -1319,10 +2156,18 @@ def mine_trades(mine, tokens, watched):
     pairs = mine.setdefault('pairs', {})
     for key in [k for k, v in toks.items() if NOW - v['created'] >= 24 * 3600]:
         t = toks.pop(key)
+        scored[key] = NOW
         chain = key.split('|', 1)[0]
         peak, pts = t.get('peak') or 0, t.get('peak_ts') or 0
         hitters = []
         for w, (ts, usd, e) in t['buys'].items():
+            if not usd:                              # on-chain earliest buyers of a known winner (usd 0): a
+                eh = mine.setdefault('eh', {})       # winners-only sample would inflate hit rates (sniper bots
+                if peak >= 100_000 and ts <= pts and e and peak / e >= 2:   # become 'crews'): counted apart
+                    r0 = eh.setdefault(w, [0, chain, 0])
+                    r0[0] += 1
+                    r0[2] = max(r0[2], ts)
+                continue
             row = mw.setdefault(w, [0, 0, chain, 0, []])
             row[1] += 1
             row[3] = max(row[3], ts)
@@ -1337,11 +2182,20 @@ def mine_trades(mine, tokens, watched):
                     break
                 pk = '|'.join(sorted((hitters[i][1], hitters[j][1])))
                 pairs[pk] = pairs.get(pk, 0) + 1
+    for key in [k for k, v in scored.items() if NOW - v > 4 * 86400]:
+        scored.pop(key)
+    eh = mine.get('eh')
+    if isinstance(eh, dict) and len(eh) > 5000:
+        mine['eh'] = dict(sorted(eh.items(), key=lambda kv: (-kv[1][0], -kv[1][2]))[:5000])
     if len(mw) > 20000:                              # forget one-off wallets that never hit
         for w in sorted(mw, key=lambda w: (mw[w][0], mw[w][3]))[:len(mw) - 20000]:
             mw.pop(w)
     for pk in [k for k in pairs if any(x not in mw for x in k.split('|'))]:
         pairs.pop(pk)
+    if len(pairs) > 60000:                           # size guard (mine.json is committed every pass): with 4x the
+        keep = sorted(pairs.items(), key=lambda kv: -kv[1])[:60000]   # trade polls and 200 buyers a token the
+        pairs.clear()                                # pair list grows much faster; repeat pairs are what count
+        pairs.update(keep)
     # build auto teams
     good = {w for w, r in mw.items() if r[0] >= 3 and r[0] / max(1, r[1]) >= 0.5 and w not in watched
             and not infra_of(w)}
@@ -1399,6 +2253,40 @@ def add_auto_teams(groups, watch, mine):
                       '2x+ after them, again and again' + (', and buy in the same seconds as each other' if g['n'] > 1 else '') + '.')
         groups.append(g)
     return groups
+
+
+def stable_auto_ids(teams, prev):
+    """Keep an auto-found team's id when its wallets change a little between passes (one wallet joins, one leaves),
+    so its history, its legit flag and its place in fast.py's targets carry over. A new team takes the id of the
+    previous team on the same chain it shares most wallets with (at least half of the smaller one); exact matches
+    keep their own id first, and no id is ever given to two teams."""
+    try:
+        prev = [p for p in prev or [] if isinstance(p, dict) and p.get('id') and p.get('wallets')]
+        new_ids = {t['id'] for t in teams}
+        used = {t['id'] for t in teams if t['id'] in {p['id'] for p in prev}}       # exact matches
+        cand = []
+        for i, t in enumerate(teams):
+            if t['id'] in used:
+                continue
+            tw = set(t.get('wallets') or [])
+            for p in prev:
+                if p['id'] in new_ids or p.get('chain') != t.get('chain'):
+                    continue
+                pw = set(p['wallets'])
+                ov = len(tw & pw)
+                if ov and ov * 2 >= min(len(tw), len(pw)):
+                    cand.append((-ov, i, p['id']))
+        cand.sort()
+        moved = set()
+        for _, i, pid in cand:
+            if i in moved or pid in used:
+                continue
+            teams[i]['id'] = pid
+            used.add(pid)
+            moved.add(i)
+    except Exception as e:
+        ERRORS.append(f'auto ids: {type(e).__name__} {str(e)[:60]}')
+    return teams
 
 
 KOL_ORDER = ['Follow', 'Watch', 'Not enough data', "Don't follow", 'Exit liquidity', 'Avoid: dump ring']
@@ -1566,6 +2454,13 @@ def main():
             discover(chain, disc, st)
         except Exception as e:
             ERRORS.append(f'discovery {chain}: {type(e).__name__}')
+    worker = None
+    try:                                             # more lists, refreshes and mining while the chains are scanned
+        worker = DiscWorker(st, mine, tokens, stop_at=time.time() + max(0, left() - SCAN_RESERVE))
+        worker.start()
+    except Exception as e:
+        worker = None
+        ERRORS.append(f'discovery worker: {type(e).__name__} {str(e)[:80]}')
     sol_deadline = time.time() + 0.30 * max(60, left() - SCAN_RESERVE)   # Solana may not starve the EVM chains
     for i, chain in enumerate(chains_order):
         if left() < SCAN_RESERVE / 2:
@@ -1578,19 +2473,26 @@ def main():
                 scan_solana(list(watch.get('Solana', {})), st, newmoves, priority=proven.get('Solana', ()),
                             deadline=sol_deadline)
             elif chain in BLOCKSCOUT:
+                ew = {w.lower(): gids for w, gids in watch.get(chain, {}).items()}
+                ring_only = {w for w, gids in ew.items() if gids and all(g.startswith('RING:') for g in gids)}
+                ew_tiers = [sorted(w for w in proven.get(chain, ()) if w.lower() in ew),        # proven teams
+                            sorted(w for w in ew if w not in ring_only),                       # other teams
+                            sorted(ring_only)]                                                 # dump-ring wallets
+                ew_tiers[0] = [w.lower() for w in ew_tiers[0]]
                 try:                                   # every watched ETH wallet, straight from the chain
-                    ew = watch.get(chain, {})
-                    ew = sorted(ew, key=lambda w: (all(g.startswith('RING:') for g in ew[w]), w))[:400]
-                    scan_evm_wide(chain, EVM[chain], [w.lower() for w in ew], st, newmoves)   # teams first, then dev farms
+                    pick = pick_rotating(ew_tiers, 400, st.setdefault('evm', {}).setdefault(chain, {}), 'wrot')
+                    scan_evm_wide(chain, EVM[chain], pick, st, newmoves)   # teams first, the rest take turns
                 except Exception as e:
                     ERRORS.append(f'{chain} wide: {type(e).__name__} {str(e)[:80]}')
-                scan_blockscout(chain, [w.lower() for w in watch.get(chain, {})], st, newmoves)
+                scan_blockscout(chain, list(ew), st, newmoves, tiers=ew_tiers)
             elif chain in ('BSC', 'Base'):
                 try:
                     gb = {g['id']: g['winners'] + 5 * (g.get('legit') or 0) for g in groups if g['id'] in good_ids}
                     pw = watch.get(chain, {})
-                    wide = sorted(proven.get(chain, ()), key=lambda w: -max(gb.get(x, 0) for x in pw[w]))
-                    wide = [w.lower() for w in wide][:48]       # best teams only: these calls are slow
+                    wide = sorted(proven.get(chain, ()), key=lambda w: (-max(gb.get(x, 0) for x in pw[w]), w))
+                    wide = [w.lower() for w in wide]           # best teams only: these calls are slow. The 32
+                    wide = pick_rotating([wide[:32], wide[32:]], 48,      # best always, the other proven take turns
+                                         st.setdefault('evm', {}).setdefault(chain, {}), 'wrot')
                     scan_evm_wide(chain, EVM[chain], wide, st, newmoves)
                 except Exception as e:
                     ERRORS.append(f'{chain} wide: {type(e).__name__} {str(e)[:80]}')
@@ -1601,6 +2503,29 @@ def main():
         except Exception as e:
             ERRORS.append(f'{chain}: {type(e).__name__} {str(e)[:100]}')
 
+    if worker:
+        worker.halt.set()
+        worker.join(timeout=25)
+        if worker.done:
+            try:
+                worker.merge(st, mine, tokens, disc)
+            except Exception as e:
+                ERRORS.append(f'discovery merge: {type(e).__name__} {str(e)[:80]}')
+        else:
+            ERRORS.append('discovery worker overran: its results were dropped this pass')
+        if worker.err:
+            ERRORS.append(f'discovery worker: {worker.err}')
+    try:                                             # lists the BSC / Base scans fetched anyway
+        now = int(time.time())
+        for chain, r in SIDE_LISTS:
+            data = (r or {}).get('data') if isinstance(r, dict) else None
+            if isinstance(data, list):
+                ingest(chain, [_gt_pool_row(chain, p) for p in data], disc, st.setdefault('cand', {}), FRESH,
+                       'gt:contracts', now)
+    except Exception as e:
+        ERRORS.append(f'side lists: {type(e).__name__}')
+    if worker:
+        DSTATS.update(worker_gt=GT.calls - worker.gt0 if not worker.gt_used else worker.gt_used)
     # moves we could not price last time (token not indexed yet, rate limit) get another try for an hour
     newmoves = st.get('pending', []) + newmoves
     ls = None
@@ -1713,49 +2638,76 @@ def main():
         r['buys_7d'] = sum(1 for m in moves if g['id'] in m['groups'] and m['side'] == 'buy')
         out_groups.append(r)
 
-    # alerts: several wallets of one group, or several groups, buying the same token within 6 h
+    # alerts (Dec 24 audit): only proven, unflagged teams raise one. 2+ wallets of one such team, or 2+ INDEPENDENT
+    # such teams (teams sharing a wallet are one operator; auto-found crews count as one), buying ($50+) the same
+    # token within 6 h. Dump rings, flagged teams and unproven crews never raise an alert: their buys show on Hot
+    # as warnings. A proven-team alert on a token that fails the scam / dump-ring checks is kept as level 'warning'
+    # (tradable false: hidden by default on the page, shown with the reason when risky tokens are switched on).
     gname = {g['id']: g['short'] for g in groups}
+    gwal = {g['id']: {(w.get('w') if isinstance(w, dict) else w) for w in g.get('wallets') or []} for g in groups}
+    live_prev = {r['id']: r for r in load(os.path.join(OUT, 'groups.json'), {}).get('rows', []) if r.get('id')}
+    alert_ids = alert_teams(groups, good_ids, live_prev)
+    for r in out_groups:
+        r['alert_grade'] = r['id'] in alert_ids
     win = NOW - 6 * 3600
     buys = {}
     for m in moves:
         if m['side'] != 'buy' or m['ts'] < win or (m.get('usd') or 0) < 50:
             continue
+        gs = [g for g in m['groups'] if g in alert_ids]
+        if not gs:
+            continue
         b = buys.setdefault((m['chain'], m['ca']), dict(sym=m['sym'], mc=m['mc'], by={}, usd=0, first=m['ts']))
-        for g in m['groups']:
+        for g in gs:
             b['by'].setdefault(g, set()).add(m['wallet'])
         b['usd'] += m['usd'] or 0
         b['first'] = min(b['first'], m['ts'])
-    akeys = {(a['chain'], a['ca'], a['kind'], a.get('group', '')): a for a in alerts}
+
+    def eligible(a):                                 # rows from earlier passes are re-judged by today's rules
+        if a.get('kind') == 'group':
+            return a.get('group') in alert_ids
+        gs = [g for g in a.get('groups') or [] if g in alert_ids]
+        return len(team_clusters(gs, gwal)) >= 2
+    akeys = {(a['chain'], a['ca'], a['kind'], a.get('group', '')): a for a in alerts if eligible(a)}
+    dropped_old = len(alerts) - len(akeys)
     for (chain, ca), b in buys.items():
-        multi = [g for g, ws in b['by'].items()]
-        if len({frozenset(ws) for ws in b['by'].values()}) < 2 or len(set().union(*b['by'].values())) < 2:
-            multi = []                     # the same wallets sitting in overlapping teams are not separate teams
+        cl = team_clusters(list(b['by']), gwal, b['by'])
+        multi = sorted(g for c in cl for g in c[0]) if len(cl) >= 2 and len(set().union(*b['by'].values())) >= 2 else []
         for g, ws in b['by'].items():
             if len(ws) >= 2:
                 k = (chain, ca, 'group', g)
                 a = akeys.get(k) or dict(chain=chain, ca=ca, kind='group', group=g, first_alert=NOW, mc_at_alert=b['mc'])
                 a.update(sym=b['sym'], mc=b['mc'], wallets=len(ws), group_name=gname.get(g, g),
-                         usd=round(b['usd'], 2), first_buy=b['first'], updated=NOW)
+                         usd=round(b['usd'], 2), first_buy=b['first'], updated=NOW, rule=2)
                 akeys[k] = a
-        if len(multi) >= 2:
+        if multi:
             k = (chain, ca, 'multi', '')
             a = akeys.get(k) or dict(chain=chain, ca=ca, kind='multi', group='', first_alert=NOW, mc_at_alert=b['mc'])
-            a.update(sym=b['sym'], mc=b['mc'], groups=sorted(multi)[:12], n_groups=len(multi),
-                     group_names=[gname.get(g, g) for g in sorted(multi)[:6]],
-                     usd=round(b['usd'], 2), first_buy=b['first'], updated=NOW)
+            a.update(sym=b['sym'], mc=b['mc'], groups=multi[:12], n_groups=len(cl), n_teams=len(multi),
+                     group_names=[gname.get(g, g) for g in multi[:6]],
+                     usd=round(b['usd'], 2), first_buy=b['first'], updated=NOW, rule=2)
             akeys[k] = a
     alerts = [a for a in akeys.values() if a['first_alert'] >= cut]
+    if dropped_old:
+        print(f'  alerts: {dropped_old} older rows from rings / unproven / overlapping crews dropped')
     # refresh market caps of alerted tokens so the page shows what happened next
     for chain in GT_NET:
         cas = [a['ca'] for a in alerts if a['chain'] == chain and NOW - a.get('updated', 0) < 2 * 86400]
         if cas and left() > 60:
             token_info(chain, cas[:60], tokens)
+    sym_book(tokens, disc.values())                  # names seen lately: copycat check in tradable()
     for a in alerts:
-        info = tokens.get(f"{a['chain']}|{a['ca']}") or {}
+        k = f"{a['chain']}|{a['ca']}"
+        info = tokens.get(k) or {}
+        sf = (st.get('safe') or {}).get(k)
+        if info and not sf and NOW - a['first_alert'] < 6 * 3600:
+            sf = safety(a['chain'], a['ca'], st, budget=24)   # few alerts now: every fresh one gets the holder check
         if info:
             a.update(token_extra(info))
-            ok, why = tradable(info, (st.get('safe') or {}).get(f"{a['chain']}|{a['ca']}"), key=f"{a['chain']}|{a['ca']}")
-            a.update(tradable=ok, risk=why)
+            ok, why = tradable(info, sf, key=k)
+            level, notes = alert_level(why, sf, a.get('mc_at_alert') or info.get('mc'))
+            a.update(tradable=ok, risk=why, level=level, notes=notes, warn=WARN_TOK.get(k) or [],
+                     liq=info.get('liq'), holders=(sf or {}).get('holders'), top10=(sf or {}).get('top10'))
         if info.get('mc'):
             a['mc_now'] = info['mc']
             a.setdefault('mc_at_alert', a.get('mc') or info['mc'])
@@ -1794,6 +2746,7 @@ def main():
         if cas and left() > 50:
             token_info(chain, cas, tokens)
     hrows = []
+    gflag = {g['id']: g for g in groups if g.get('flag') or g.get('kind') == 'ring'}
     for h in hot.values():
         info = tokens.get(f"{h['chain']}|{h['ca']}") or {}
         mc_now = info.get('mc')
@@ -1802,7 +2755,9 @@ def main():
         if not sf and any(g in good_ids for g in h['groups_6h']) and h['buys_6h']:
             sf = safety(h['chain'], h['ca'], st)
         ok, why = tradable(info, sf, key=f"{h['chain']}|{h['ca']}")
-        hrows.append(dict(tradable=ok, risk=why, holders=(sf or {}).get('holders'), top10=(sf or {}).get('top10'),
+        q, warn = hot_quality(h, ok, alert_ids, gflag, WARN_TOK.get(f"{h['chain']}|{h['ca']}"))
+        hrows.append(dict(tradable=ok, risk=why, quality=q, warn=warn, proven_6h=len(alert_ids & h['groups_6h']),
+                          proven=len(alert_ids & h['groups']), holders=(sf or {}).get('holders'), top10=(sf or {}).get('top10'),
                           chain=h['chain'], ca=h['ca'], sym=info.get('sym') or h['sym'], first_buy=h['first_buy'],
                           last=h['last'], last_buy=h.get('last_buy'), mc_first=h['mc_first'], mc_now=mc_now,
                           change=round(chg, 4) if chg is not None else None, liq=info.get('liq'),
@@ -1810,7 +2765,7 @@ def main():
                           sells=h['sells'], n_wallets=len(h['wallets']), n_groups=len(h['groups']),
                           groups=sorted(h['groups'])[:8], buys_6h=h['buys_6h'], usd_6h=round(h['usd_6h'], 2),
                           groups_6h=sorted(h['groups_6h'])[:12], **token_extra(info)))
-    hrows.sort(key=lambda r: -(r['last_buy'] or 0))
+    hrows.sort(key=lambda r: (QUALITY_ORDER.get(r['quality'], 9), -(r['last_buy'] or 0)))   # the 800 kept: proven first
 
     # follower score: what copying each team would have done lately. The research grade measures who was early,
     # which also rewards wallets that dump on their followers; the backtest showed it does not predict this.
@@ -1885,9 +2840,10 @@ def main():
         c['x5'] += top / e >= 5
         c['teams'].add(kk.split('|', 1)[0])
     scorecard = {c: dict(n=v['n'], x15=v['x15'], x2=v['x2'], x5=v['x5'], teams=len(v['teams'])) for c, v in card.items()}
-    trusted = {g for g in good_ids                   # after we could get in, their tokens kept running often enough
-               if ((peak.get(g) or {}).get('n', 0) >= 5 and (peak[g]['x2'] >= 0.25 or peak[g]['med'] >= 0.5))
-               or ((copy.get(g) or {}).get('n', 0) >= 5 and copy[g]['med'] >= 0 and copy[g]['mean'] >= 0)}
+    trusted = {g for g in alert_ids                  # after we could get in, their tokens kept running often enough
+               if (((peak.get(g) or {}).get('n', 0) >= 5 and (peak[g]['x2'] >= 0.25 or peak[g]['med'] >= 0.5))
+                   or copy_ok(copy.get(g)))
+               and not ((copy.get(g) or {}).get('n', 0) >= 5 and copy[g]['med'] <= -0.5)}   # peaks they sold into
 
     # buy signals: proven teams putting real money into a fresh launch, not dust and not exits
     sigs = {f"{r['chain']}|{r['ca']}": r for r in load(os.path.join(OUT, 'signals.json'), {}).get('rows', [])}
@@ -2069,6 +3025,10 @@ def main():
     drows.sort(key=lambda r: (-(r.get('created') or 0)))
     st['safe'] = {k: v for k, v in (st.get('safe') or {}).items() if NOW - v.get('at', 0) < 3 * 86400}
 
+    try:
+        prune_cand(st)
+    except Exception as e:
+        ERRORS.append(f'candidates: {type(e).__name__}')
     # trim token cache
     st['tokens'] = {k: v for k, v in tokens.items() if NOW - v.get('at', 0) < 3 * 86400}
 
@@ -2097,7 +3057,11 @@ def main():
         ERRORS.append(f'KOLs: {type(e).__name__} {str(e)[:80]}')
         krows = []
     try:                                              # who bought those young tokens early ($50+)
-        auto = mine_trades(mine, tokens, {w for c in watch.values() for w in c})
+        prev_auto = list(mine.get('teams') or [])
+        # wallets watched only because they are in an auto-found team must stay minable: excluding them made every
+        # auto team vanish on the next pass and come back on the one after (on / off every other pass)
+        seen_w = {w for c in watch.values() for w, gids in c.items() if any(not str(x).startswith('AUTO:') for x in gids)}
+        auto = mine['teams'] = stable_auto_ids(mine_trades(mine, tokens, seen_w), prev_auto)
     except Exception as e:
         auto = mine.get('teams', [])
         ERRORS.append(f'mining: {type(e).__name__} {str(e)[:80]}')
@@ -2109,7 +3073,9 @@ def main():
         ERRORS.append(f'mining: {type(e).__name__} {str(e)[:80]}')
     save(os.path.join(OUT, 'kol_moves.json'), dict(updated=NOW, rows=kmoves))
     save(os.path.join(OUT, 'kols.json'), dict(updated=NOW, rows=krows))
-    save(os.path.join(OUT, 'discovery.json'), dict(updated=NOW, rows=drows[:400]))
+    save(os.path.join(OUT, 'discovery.json'), dict(updated=NOW, rows=drows[:600]))
+    meta['discovery'] = dict(DSTATS, cands=len(st.get('cand') or {}), ds_calls=DS.calls, ds_on=DS.ok(),
+                             gt_429=GT.n429, gt_calls=GT.calls, mine_tokens=len(mine.get('tok') or {}))
     save(os.path.join(OUT, 'meta.json'), meta)
     save(os.path.join(DATA, 'state.json'), st)
     print(f'done in {int(time.time() - T0)}s: {meta["runs"][0]["new_moves"]} new moves, '

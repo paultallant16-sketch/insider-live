@@ -15,8 +15,16 @@ Ledger (st['gb']):
        'lb': [ts, "Chain|ca", sym, usd, mc],    # last buy
        'wk': ts,                                # woke up: first buy after 5+ quiet days
        'w': {wallet: [ts, sym]},                # last buy per wallet (capped)
-   }}}
+       'x': {day_number: [tokens, judged, x2, x3, usd_in, usd_out, buys, held, unsold, bad]},
+                                                # totals of the tokens the per-group cap dropped from 'e',
+                                                # by first-buy day, so the group's stats still count them
+       'xk': {key_hash: [day_number, held, unsold(, legacy)]},  # tokens dropped: later buys / sells go to 'x'
+       'xs': ts,                                # before the rollup existed the cap dropped tokens for good; a
+                                                # capped group's record is only complete for first buys after this
+   }},
+   'xv': 1}                                     # the one-time 'xs' marking was done
 """
+import hashlib
 import json
 import os
 import time
@@ -29,9 +37,89 @@ WALLETS_PER_TOKEN = 6   # wallets remembered per group per token
 WALLETS_PER_GROUP = 80  # wallets remembered per group (last buy)
 WAKE_GAP = 5 * 86400    # a buy after this long a silence counts as "woke up"
 MIN_JUDGE = 1800        # tokens bought less than 30 min ago are too fresh to judge
+XK_MAX = 2500           # dropped tokens remembered per group (so a later buy / sell is not lost or double counted)
+MAX_X = 500             # a peak above 500x the entry is a bad market-cap reading (fake supply / honeypot)
 
 # entry columns
 F, L, E, P, N, S, UI, UO, NB, SY, WS = range(11)
+# rollup ('x') columns
+XT, XJ, X2, X3, XI, XO, XB, XH, XU, XBAD = range(10)
+
+
+def _kh(key):
+    return hashlib.sha1(key.encode('utf-8', 'replace')).hexdigest()[:12]
+
+
+def _roll(g, key, e, now):
+    """add one ledger entry that is about to be dropped to the group's rollup totals"""
+    try:
+        if e[F] <= (_n(g.get('xs')) or 0):           # from before the rollup: its siblings are long gone, so it
+            xk = g.get('xk')                           # is left out of the totals (as in totals()); remember it
+            if not isinstance(xk, dict):               # only so that a later buy does not bring it back
+                xk = g['xk'] = {}
+            xk[_kh(key)] = [int(e[F]) // 86400, 0, 0, 1]
+            return
+        x = g.get('x')
+        if not isinstance(x, dict):
+            x = g['x'] = {}
+        dk = str(int(e[F]) // 86400)
+        v = x.get(dk)
+        if not isinstance(v, list) or len(v) < 10:
+            v = x[dk] = (list(v) + [0] * 10)[:10] if isinstance(v, list) else [0] * 10
+        ui, uo = _n(e[UI]) or 0, _n(e[UO]) or 0
+        ent, pk, nw = _n(e[E]) or 0, _n(e[P]) or 0, _n(e[N]) or 0
+        v[XT] += 1
+        v[XI] = round(v[XI] + ui)
+        v[XO] = round(v[XO] + uo)
+        v[XB] += int(_n(e[NB]) or 0)
+        if ent > 0 and pk > 0 and now - e[F] >= MIN_JUDGE:
+            m = pk / ent
+            v[XJ] += 1
+            if m > MAX_X:
+                v[XBAD] += 1
+            elif m >= 3:
+                v[X2] += 1
+                v[X3] += 1
+            elif m >= 2:
+                v[X2] += 1
+        held, unsold = 0, 0
+        if ui > 0 and uo == 0:
+            unsold = 1
+            if ent > 0 and nw > 0:
+                held = round(ui * min(nw / ent, MAX_X))   # unsold: marked at the last market cap we had
+        v[XH] = round(v[XH] + held)
+        v[XU] += unsold
+        xk = g.get('xk')
+        if not isinstance(xk, dict):
+            xk = g['xk'] = {}
+        xk[_kh(key)] = [int(dk), held, unsold]
+    except Exception:
+        return
+
+
+def _x_late(g, key, side, usd):
+    """a buy / sell of a token the cap already dropped: count it in the rollup, not as a new token"""
+    xk = g.get('xk')
+    if not isinstance(xk, dict):
+        return False
+    r = xk.get(_kh(key))
+    if not isinstance(r, list) or len(r) < 3:
+        return False
+    if len(r) > 3 and r[3]:
+        return True                      # dropped before the rollup existed: not counted anywhere
+    v = (g.get('x') or {}).get(str(r[0]))
+    if not isinstance(v, list) or len(v) < 10:
+        return True                      # dropped and already aged out of the window: ignore, never re-add
+    if side == 'buy':
+        v[XI] = round(v[XI] + usd)
+        v[XB] += 1
+    else:
+        v[XO] = round(v[XO] + usd)
+        if r[2]:                         # first sell seen: it is no longer an unsold position
+            v[XH] = round(v[XH] - (r[1] or 0))
+            v[XU] = max(0, v[XU] - 1)
+            r[1], r[2] = 0, 0
+    return True
 
 
 def _n(x):
@@ -99,24 +187,28 @@ def _add_move(g, m, now):
     mc = _n(m.get('mc'))
     ents = g.setdefault('e', {})
     e = ents.get(key)
+    late = e is None and g.get('xk') and _x_late(g, key, side, usd)
     if side == 'buy':
-        if e is None:
+        if late:
+            pass                     # token already rolled up: money counted there, activity below still counts
+        elif e is None:
             e = ents[key] = [ts, ts, _r(mc), _r(mc), _r(mc), 0, 0, 0, 0, sym, []]
-        if ts < e[F]:
-            e[F] = ts
-            if mc:
-                e[E] = _r(mc)
-        elif not e[E] and mc:
-            e[E] = _r(mc)
-        e[L] = max(e[L], ts)
-        e[UI] = round(e[UI] + usd)
-        e[NB] += 1
-        e[SY] = sym if sym != '?' else e[SY]
-        if mc:
-            e[P] = max(e[P] or 0, _r(mc))
         w = m.get('wallet')
-        if w and w not in e[WS] and len(e[WS]) < WALLETS_PER_TOKEN:
-            e[WS].append(w)
+        if e is not None:
+            if ts < e[F]:
+                e[F] = ts
+                if mc:
+                    e[E] = _r(mc)
+            elif not e[E] and mc:
+                e[E] = _r(mc)
+            e[L] = max(e[L], ts)
+            e[UI] = round(e[UI] + usd)
+            e[NB] += 1
+            e[SY] = sym if sym != '?' else e[SY]
+            if mc:
+                e[P] = max(e[P] or 0, _r(mc))
+            if w and w not in e[WS] and len(e[WS]) < WALLETS_PER_TOKEN:
+                e[WS].append(w)
         # activity counters
         lb = g.get('lb')
         if lb and ts - lb[0] >= WAKE_GAP:
@@ -137,7 +229,7 @@ def _add_move(g, m, now):
             if w not in wl or ts >= wl[w][0]:
                 wl[w] = [ts, sym]
     else:
-        if e is None or ts < e[F]:
+        if late or e is None or ts < e[F]:
             return
         e[UO] = round(e[UO] + usd)
         if not e[S] and mc:
@@ -163,6 +255,8 @@ def _trim(gb, now):
                 if len(keep) >= PER_GROUP:
                     break
                 keep.add(k)
+            for k in [k for k in ents if k not in keep]:
+                _roll(g, k, ents[k], now)        # keep its money and its result in the group's totals
             g['e'] = ents = {k: ents[k] for k in keep}
         d = g.get('d') or {}
         g['d'] = {k: v for k, v in d.items() if int(k) >= cut // 86400}
@@ -173,6 +267,7 @@ def _trim(gb, now):
             g['w'] = dict(sorted(wl.items(), key=lambda kv: -kv[1][0])[:WALLETS_PER_GROUP])
         if g.get('wk') and now - g['wk'] > KEEP_DAYS * 86400:
             g.pop('wk')
+        _trim_x(g, cut)
         if not ents and not g.get('d'):
             gb.pop(gid)
             continue
@@ -180,7 +275,68 @@ def _trim(gb, now):
     if len(total) > TOTAL_MAX:                    # drop the stalest entries across all groups
         total.sort()
         for _, gid, k in total[:len(total) - TOTAL_MAX]:
-            gb[gid]['e'].pop(k, None)
+            e = gb[gid]['e'].pop(k, None)
+            if e is not None:
+                _roll(gb[gid], k, e, now)
+        for g in gb.values():
+            _trim_x(g, cut)
+
+
+def _trim_x(g, cut):
+    """rollup buckets follow the same 60-day window as the ledger itself; the dropped-token index is capped"""
+    x = g.get('x')
+    if isinstance(x, dict):
+        x = {k: v for k, v in x.items() if str(k).lstrip('-').isdigit() and int(k) >= cut // 86400}
+        if x:
+            g['x'] = x
+        else:
+            g.pop('x', None)
+    if g.get('xs') and (_n(g.get('xs')) or 0) < cut:
+        g.pop('xs', None)                # everything from before the rollup has aged out of the window
+    xk = g.get('xk')
+    if isinstance(xk, dict):
+        xk = {k: v for k, v in xk.items() if isinstance(v, list) and len(v) >= 3 and v[0] >= cut // 86400}
+        if len(xk) > XK_MAX:
+            xk = dict(sorted(xk.items(), key=lambda kv: -kv[1][0])[:XK_MAX])
+        if xk:
+            g['xk'] = xk
+        else:
+            g.pop('xk', None)
+
+
+def totals(g, now=None):
+    """the whole record of one group in the ledger window: kept tokens plus the tokens the cap rolled up.
+    [tokens, judged, x2, x3, usd_in, usd_out, buys, held, unsold, bad] (held: unsold positions marked at the last
+    market cap seen; bad: judged tokens whose peak reading is over 500x, which callers should leave out)"""
+    now = int(now or time.time())
+    t = [0] * 10
+    for v in (g.get('x') or {}).values():
+        if isinstance(v, list) and len(v) >= 10:
+            for i in range(10):
+                t[i] += v[i] or 0
+    xs = _n(g.get('xs')) or 0
+    for e in (g.get('e') or {}).values():
+        if e[F] <= xs:
+            continue                     # kept only for being among the best: counting it would bias the record
+        ui, uo = _n(e[UI]) or 0, _n(e[UO]) or 0
+        ent, pk, nw = _n(e[E]) or 0, _n(e[P]) or 0, _n(e[N]) or 0
+        t[XT] += 1
+        t[XI] += ui
+        t[XO] += uo
+        t[XB] += int(_n(e[NB]) or 0)
+        if ent > 0 and pk > 0 and now - e[F] >= MIN_JUDGE:
+            m = pk / ent
+            t[XJ] += 1
+            if m > MAX_X:
+                t[XBAD] += 1
+            else:
+                t[X2] += m >= 2
+                t[X3] += m >= 3
+        if ui > 0 and uo == 0:
+            t[XU] += 1
+            if ent > 0 and nw > 0:
+                t[XH] += ui * min(nw / ent, MAX_X)
+    return [round(v) for v in t]
 
 
 def _refresh(gb, tokens, st, now):
@@ -251,10 +407,19 @@ def _export(gb, groups, now, out_dir):
             r['wk'] = g['wk']
         if g.get('w'):
             r['w'] = {w: [v[0], v[1]] for w, v in g['w'].items()}
+        if g.get('x'):                   # tokens the cap dropped from 'e': [tokens, judged, x2, x3, usd_in,
+            xt = [0] * 10                # usd_out, buys, held, unsold, bad] (see cols_x)
+            for v in g['x'].values():
+                if isinstance(v, list) and len(v) >= 10:
+                    xt = [a + (b or 0) for a, b in zip(xt, v[:10])]
+            r['x'] = xt
+        if g.get('xs'):
+            r['xs'] = g['xs']            # record complete only for first buys after this (see _mark_legacy)
         out[gid] = r
     doc = dict(updated=now, days=KEEP_DAYS, links=os.path.exists(os.path.join(out_dir, 'links.json')),
                cols=['token', 'first_buy', 'last_buy', 'entry_mc', 'peak_mc', 'now_mc', 'sell_mc', 'usd_in',
                      'usd_out', 'wallets', 'buys'],
+               cols_x=['tokens', 'judged', 'x2', 'x3', 'usd_in', 'usd_out', 'buys', 'held', 'unsold', 'bad'],
                t=t_rows, g=out)
     path = os.path.join(out_dir, 'groupbook.json')
     tmp = path + '.tmp'
@@ -263,13 +428,33 @@ def _export(gb, groups, now, out_dir):
     os.replace(tmp, path)
 
 
+def _mark_legacy(g):
+    """one time, for a group the old cap already trimmed: the tokens kept for being among its 30 best have lost
+    their non-winning siblings for good, so the group's record can only be trusted for first buys after the
+    trim line. Every token the cap ever dropped was last bought before the oldest of the 'latest' tokens it kept,
+    so every token first bought after that point is still complete."""
+    ents = g.get('e') or {}
+    if len(ents) < PER_GROUP or g.get('xs'):
+        return
+    buys = sum(v[0] for v in (g.get('d') or {}).values() if isinstance(v, list) and v)
+    if buys <= 1.05 * sum(int(_n(e[NB]) or 0) for e in ents.values()) + 2:
+        return                                   # the daily counts match the ledger: nothing was dropped
+
+    def mult(e):
+        return (e[P] / e[E]) if e[E] else 0
+    best = set(sorted(ents, key=lambda k: -mult(ents[k]))[:KEEP_BEST])
+    late = [ents[k][L] for k in ents if k not in best]
+    if late:
+        g['xs'] = int(min(late))
+
+
 def update(groups, moves, tokens, st, out_dir, now=None):
     """update the ledger in st['gb'] from this pass's moves and write docs/data/groupbook.json; never raises"""
     try:
         now = int(now or time.time())
         book = st.get('gb')
         if not isinstance(book, dict) or book.get('v') != 1:
-            book = {'v': 1, 'at': 0, 'g': {}}
+            book = {'v': 1, 'at': 0, 'g': {}, 'xv': 1}     # a new ledger has nothing dropped to mark
             st['gb'] = book
             covered = {}
             for m in moves or ():
@@ -282,6 +467,13 @@ def update(groups, moves, tokens, st, out_dir, now=None):
                     continue
             _seed_from_pk(book['g'], st, now, covered)
         gb = book['g']
+        if not book.get('xv'):
+            for g in gb.values():
+                try:
+                    _mark_legacy(g)
+                except Exception:
+                    continue
+            book['xv'] = 1
         mark = _n(book.get('at')) or 0
         top = mark
         new = []

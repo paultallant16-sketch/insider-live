@@ -74,9 +74,14 @@ LATE_WAIT = float(_env('FAST_LATE_WAIT', '120'))   # checks not back in CHECK_TI
 def blockers(why, chain=''):
     """Problems that stop a phone alert. In 2 days of alerts (13-15 Dec) tokens with liquidity under $10K reached 2x
     9% of the time (Robinhood 8%, 186 alerts) against 50% for clean ones, so those are no longer pushed. Only a
-    moderate holder concentration is still sent, with a warning."""
+    moderate holder concentration is still sent, with a warning. Everything else (dump ring active, insiders
+    dumping, copycat name, honeypot / mint / freeze, fake market cap) blocks."""
     hard = []
     for w in why:
+        if w.startswith('flagged team buying') or w.startswith('tiny market cap'):
+            continue                       # warnings, sent with the alert
+        if w.startswith('copycat: name used by'):
+            continue                       # serial name only (no earlier one ran big): a warning, not a block
         if w == 'liquidity unknown' and chain == 'Robinhood':
             continue                       # audit 15 Dec: on Robinhood 41% of these reached 2x, 5% died
         m = re.match(r'top 10 wallets hold (\d+)%', w)
@@ -544,6 +549,10 @@ def load_targets():
             g['peak'] = live[gid].get('peak')
             if live[gid].get('flag'):                   # flagged live (dumps tokens it never bought)
                 good.discard(gid)
+    try:                                                # Dec 24 audit: auto-found crews push only with a copy
+        good &= S.alert_teams(groups, good, live)       # record that is not losing (one farm made the worst alerts)
+    except Exception as e:
+        log('alert teams', type(e).__name__)
     tgt = {}
     for chain, ws in watch.items():
         m = {w: [x for x in gids if x in good] for w, gids in ws.items()}
@@ -589,6 +598,10 @@ class Targets:
             S.risk_tokens(moves, gmap, self.tokens)
         except Exception as e:
             log('risk flags', type(e).__name__)
+        try:                                                   # names seen lately, for the copycat check
+            S.sym_book(self.tokens.copy(), S.load(os.path.join(S.OUT, 'discovery.json'), {}).get('rows', []))
+        except Exception as e:
+            log('copycat book', type(e).__name__)
         ls = st.get('last_seen')
         if not isinstance(ls, dict) or not ls:
             kmoves = S.load(os.path.join(S.OUT, 'kol_moves.json'), {}).get('rows', [])
@@ -1644,7 +1657,11 @@ class Pipeline:
         pend_txt = (f" CHECKS PENDING ({', '.join(pending)} not back within {CHECK_TIMEOUT:.0f}s) - verify before buying."
                     if pending else '')
         mc_txt = f"MC ${mc:,.0f}, liq ${liq:,.0f}" if info else 'MC unknown (not indexed yet)'
-        risk = (' ⚠ ' + '; '.join(why[:2])) if why else ''
+        soft = [w for w in (S.WARN_TOK.get(f'{chain}|{ca}') or []) if w not in why]
+        if mc and mc < S.TINY_MC:
+            soft.append(f'tiny market cap (under ${S.TINY_MC // 1000}K): very early, high risk')
+        why = list(why) + soft
+        risk = (' ⚠ ' + '; '.join(why[:3])) if why else ''
         body = (f"{', '.join(names)} bought ${total:,.0f} ({len(wallets)} wallet{'s' if len(wallets) > 1 else ''}) "
                 f"of {sym} on {chain}. {mc_txt}{', ' + age_txt if age_txt else ''}. "
                 f"Seen {late}s after the buy.{note}{woke_txt}{pend_txt}{risk}")
