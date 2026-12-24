@@ -1858,6 +1858,44 @@ def load_seed():
     return label_groups(groups), watch
 
 
+def load_stars():
+    """data/stars.txt (Dec 24): hand-verified winning teams, one per line: id|badge|why. badge 'win' = verified winning
+    crew that alerts; 'win-watch' = same record but shown on the site only (no phone alerts). Missing file: none."""
+    out = {}
+    try:
+        with open(os.path.join(DATA, 'stars.txt'), encoding='utf-8') as f:
+            for line in f:
+                q = line.rstrip('\n').split('|')
+                if len(q) >= 3 and q[0].strip() and not q[0].startswith('#'):
+                    out[q[0].strip()] = (q[1].strip() or 'win', '|'.join(q[2:]).strip())
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        ERRORS.append(f'stars.txt: {type(e).__name__} {str(e)[:60]}')
+    return out
+
+
+MONEY_MIN = 250_000     # 'money' badge: proven grade + at least this much realized research profit, never flagged
+
+
+def star_of(g, stars):
+    """(badge, why) for a team, or (None, None). Hand-verified stars first; otherwise teams with an Elite / Strong
+    record that also made real money (realized research profit) get the 'money' badge. Rings, KOLs and flagged teams
+    never get one."""
+    if not g or g.get('kind') in ('ring', 'kol') or g.get('flag'):
+        return None, None
+    if g.get('id') in stars:
+        return stars[g['id']]
+    try:
+        prof = float(g.get('profit') or 0)
+    except (TypeError, ValueError):
+        prof = 0
+    if g.get('grade') in ('Elite', 'Strong') and prof >= MONEY_MIN:
+        return 'money', (f"{g.get('grade')} record ({int(g.get('winners') or 0)} wins / {int(g.get('failed') or 0)} misses) "
+                         f"and ${prof / 1e6:.1f}M realized profit in research")
+    return None, None
+
+
 def load_flags(groups, watch):
     """data/flags.txt from the research:
          team|<group id>|<label>|<reason>          a seed team caught dumping on followers: never drives signals
@@ -2923,6 +2961,7 @@ def main():
         for g in m['groups']:
             if g not in gl or m['ts'] > gl[g]['ts']:
                 gl[g] = m
+    stars = load_stars()
     out_groups = []
     for g in groups:
         r = dict(g)
@@ -2935,6 +2974,7 @@ def main():
         r['status'] = ('dormant' if age is None else 'live' if age < 3600 else 'active' if age < 86400
                        else 'recent' if age < 3 * 86400 else 'quiet' if age < 30 * 86400 else 'dormant')
         r['buys_7d'] = sum(1 for m in moves if g['id'] in m['groups'] and m['side'] == 'buy')
+        r['star'], r['star_why'] = star_of(g, stars)
         out_groups.append(r)
 
     # alerts (Dec 24 audit): only proven, unflagged teams raise one. 2+ wallets of one such team, or 2+ INDEPENDENT
