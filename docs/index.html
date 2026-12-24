@@ -216,7 +216,7 @@ function links(r,extra=''){return`<div class="links">${r.ca?`<a href="${gmgn(r.c
 const median=a=>{const s=a.filter(x=>x!=null).sort((x,y)=>x-y),n=s.length;if(!n)return null;return n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2};
 
 const grp=id=>GMAP[id];
-const isProven=id=>{const g=GMAP[id];return!!g&&!g.flag&&(PROVEN_GRADES.has(g.grade)||cnt(g.legit)>0)};
+const isProven=id=>{const g=GMAP[id];if(!g||g.flag||g.kind==='ring'||g.kind==='kol')return false;if(g.alert_grade!=null)return!!g.alert_grade;return PROVEN_GRADES.has(g.grade)||cnt(g.legit)>0};
 function gname(id,full){const g=grp(id);if(!g)return str(id);return str(full?(g.label||g.nick||g.name):(g.nick||g.name||id))}
 function teamChip(id){const g=grp(id);if(!g)return`<span class="tag">${esc(id||'?')}</span>`;const L=cnt(g.legit);
   const tip=[g.style,g.grade,cnt(g.winners)+' wins / '+cnt(g.failed)+' misses',L?'early on '+L+' lasting token'+(L===1?'':'s'):''].filter(Boolean).join(' · ');
@@ -260,13 +260,14 @@ function freshOK(h){if(!fading&&h.state==='fading')return false;if(age==='fresh'
 function stateTag(h){const a=num(h.age_h);const m={fresh:['Fresh','up'],running:['Running','up'],fading:['Fading','down'],older:a!=null&&a<=72?['Young','muted']:['Older','faint']}[h.state];return m?`<span class="tag ${m[1]}">${m[0]}</span>`:''}
 function safeOK(x){return showRisky||!x||x.tradable!==false}
 function riskyKeys(){const k=new Set();[D.hot,D.alerts,D.disc,arr(D.sig)].forEach(l=>arr(l).forEach(x=>{if(x&&x.tradable===false)k.add(str(x.chain)+'|'+str(x.ca))}));return k}
-function riskTag(x){return x&&x.tradable===false?`<span class="tag down" title="${esc(arr(x.risk).join(', '))}">⚠ ${esc(arr(x.risk)[0]||'not tradable')}</span>`:''}
+function riskTag(x){if(!x)return'';const w=arr(x.warn).filter(s=>!/^no proven team/.test(str(s)));return(x.tradable===false?`<span class="tag down" title="${esc(arr(x.risk).join(', '))}">⚠ ${esc(arr(x.risk)[0]||'not tradable')}</span>`:'')+(w.length&&x.tradable!==false?` <span class="tag warn" title="${esc(w.join(', '))}">⚠ ${esc(w[0])}</span>`:'')+(x.quality==='unproven'?' <span class="tag faint" title="Only crews without a track record bought it. Never alerted.">unproven crews only</span>':'')}
 function riskBar(n){return`<div class="bar seg"><button data-r="1" class="${showRisky?'on':''}">${showRisky?'Showing':'Hiding'} scam / untradable tokens${n?' ('+n+')':''}</button></div>`}
 function freshBar(){return`<div class="bar seg"><button data-a="fresh" class="${age==='fresh'?'on':''}">Fresh only (under 3 days)</button><button data-a="all" class="${age==='all'?'on':''}">Any age</button><button data-x="1" class="${fading?'on':''}">${fading?'Showing':'Hiding'} fading tokens</button></div>`}
 const GW={Elite:3,Strong:2,Tested:2,Decent:1,Unproven:.5};const LW=g=>Math.min(cnt(g&&g.legit),3);
 const g6=h=>Array.isArray(h.groups_6h)?h.groups_6h:arr(h.groups);
 function teamScore(h){return g6(h).reduce((s,id)=>{const g=grp(id);return s+(GW[g&&g.grade]??.5)+LW(g)},0)}
-function heat(h){return teamScore(h)*3+Math.min(cnt(h.n_wallets),6)+Math.log10(1+Math.max(0,num(h.usd_6h)||0))}
+const QW={proven:1,unproven:.4,warning:.25,scam:.1};
+function heat(h){return(teamScore(h)*3+Math.min(cnt(h.n_wallets),6)+Math.log10(1+Math.max(0,num(h.usd_6h)||0)))*(QW[h.quality]??1)}
 const provenIn=ids=>arr(ids).filter(isProven).length;
 function hotLegit(h){const p=provenIn(g6(h));return(p>=1&&(num(h.usd_6h)||0)>=HOT_MIN)||p>=2}
 const feedLegit=m=>arr(m.groups).some(isProven)&&(num(m.usd)||0)>=FEED_MIN;
@@ -509,11 +510,11 @@ function vBook(){
 function vAlerts(){
   const nRisk=D.alerts.filter(a=>inChain(a)&&freshOK(a)&&!safeOK(a)).length,rows=D.alerts.filter(a=>inChain(a)&&freshOK(a)&&safeOK(a)&&match(a,arr(a.group_names).join(' ')+' '+str(a.group_name)+' '+gname(a.group))).sort((x,y)=>(num(y.first_alert)||0)-(num(x.first_alert)||0));
   const a0=rows[0];const m0=a0?(num(a0.mc_at_alert)||num(a0.mc)):null,c0=a0&&m0&&num(a0.mc_now)!=null?num(a0.mc_now)/m0-1:null;
-  const hx=a0?hero('Latest alert',`${tokLink(a0)} <span class="muted" style="font-weight:400">${esc(a0.chain||'?')}</span> · ${ago(a0.first_alert)} · ${pct(c0)} since`,`${a0.kind==='group'?`${cnt(a0.wallets)} wallets of ${teamChip(a0.group)} bought together`:`${cnt(a0.n_groups)||arr(a0.groups).length} different teams bought: ${chips(a0.groups,3)}`} · ${usd(a0.usd)} total · MC ${usd(m0)} → ${usd(a0.mc_now)}`,c0>0?'up':c0<-.3?'down':'muted'):'';
-  $('#view').innerHTML=`${hx}<p class="lead">The older, looser alert: fires when two or more wallets from one team, or two or more different teams, buy the same token within 6 hours, of any size and any grade. <b>Buy signals</b> is the stricter version (proven teams, real money, fresh tokens). Tokens that are old or already dumping are hidden unless you switch them on.</p>${freshBar()}${riskBar(nRisk)}
+  const hx=a0?hero('Latest alert',`${tokLink(a0)} <span class="muted" style="font-weight:400">${esc(a0.chain||'?')}</span> · ${ago(a0.first_alert)} · ${pct(c0)} since`,`${a0.kind==='group'?`${cnt(a0.wallets)} wallets of ${teamChip(a0.group)} bought together`:`${cnt(a0.n_groups)||arr(a0.groups).length} independent teams bought: ${chips(a0.groups,3)}`} · ${usd(a0.usd)} total · MC ${usd(m0)} → ${usd(a0.mc_now)}`,c0>0?'up':c0<-.3?'down':'muted'):'';
+  $('#view').innerHTML=`${hx}<p class="lead">Fires when two or more wallets of one <b>proven</b> team, or two or more <b>independent</b> proven teams (teams that share a wallet count as one; auto-found crews count as one together), buy the same token for $50+ within 6 hours. Dump rings, flagged teams and unproven crews never raise an alert: their buys show on Hot now as ⚠ warnings. A proven-team alert on a token that fails the scam checks (liquidity under $10K, honeypot, mint / freeze, top 10 holders over 75%, dump ring active, copycat name) is hidden with the risky tokens. <b>Buy signals</b> is the stricter version (real money, fresh tokens, teams whose buys paid a follower). Tokens that are old or already dumping are hidden unless you switch them on.</p>${freshBar()}${riskBar(nRisk)}
   <div class="card scroll"><table><thead><tr><th>When</th><th>Token</th><th>Why it fired</th><th class="n hide-m">MC at alert</th><th class="n">MC now</th><th class="n">Change</th></tr></thead><tbody>
   ${rows.map(a=>{const mc0=num(a.mc_at_alert)||num(a.mc),mc1=num(a.mc_now);return`<tr><td class="muted">${ago(a.first_alert)}</td><td>${tokLink(a)} ${stateTag(a)} ${riskTag(a)}<div class="chain">${esc(a.chain||'?')} · ${ageTxt(a)}</div></td>
-    <td>${a.kind==='group'?`${cnt(a.wallets)} wallets of ${teamChip(a.group)} bought together`:`${cnt(a.n_groups)||arr(a.groups).length} different teams bought: ${chips(a.groups)}`}<div class="chain">${usd(a.usd)} total</div></td>
+    <td>${a.kind==='group'?`${cnt(a.wallets)} wallets of ${teamChip(a.group)} bought together`:`${cnt(a.n_groups)||arr(a.groups).length} independent teams bought: ${chips(a.groups)}`}<div class="chain">${usd(a.usd)} total${arr(a.notes).length?' · <span style="color:var(--amber)">'+esc(arr(a.notes).join(' · '))+'</span>':''}</div></td>
     <td class="n hide-m">${usd(mc0)}</td><td class="n">${usd(mc1)}</td><td class="n">${pct(mc0&&mc1!=null?mc1/mc0-1:null)}</td></tr>`}).join('')||`<tr><td colspan="6" class="empty">No alerts ${age==='fresh'?'on fresh tokens ':''}right now.${age==='fresh'?' Try "Any age".':''}</td></tr>`}
   </tbody></table></div>`;
 }
@@ -607,9 +608,9 @@ function vNew(){
 function vHow(){
   $('#view').innerHTML=`<div class="note">
   <p><b>Buy signals (start here).</b> A signal fires only when <b>proven teams</b> (grade Elite, Strong or Tested, or ★) put <b>real money</b> into a <b>fresh token</b>: every buy counted is at least $50, and together they add up to $300+ from 2 or more wallets or teams, or there is one single buy of $500+. The token must be under 24 hours old, not already fading, and the teams must not be selling (their sells less than half their buys). Signals are rare on purpose. Each card shows how old the token was when flagged, how long ago it was flagged, market cap then and now, and the best it has done since.</p>
-  <p><b>Scam filter.</b> Every token is checked before it can become a buy signal: at least $10K of real liquidity, market cap not more than 100x the liquidity, 100+ holders, the top 10 wallets holding no more than 75%, not a honeypot (you can sell), and on Solana the creator cannot mint more or freeze wallets. Tokens that fail are hidden on every tab (the Live feed too) and never sent to your phone. Each tab has a button to show them, marked ⚠ with the reason.</p>
-  <p><b>Auto-found teams.</b> The scanner also hunts for teams by itself. Every pass it pulls the trades of young tokens (under 12 hours old, with $5K+ liquidity), on every chain, and records every wallet buying $50 or more. A day later it checks whether each token went 2x or more above that wallet's entry, and reached at least $100K. Wallets that keep hitting (3+ hits at 50%+) become "Auto-found crews", together with any wallets that bought in the same seconds as them on two or more of those tokens. They are watched like any other team. Ones with 4+ hits at 60%+ can drive buy signals and ⚡ alerts.</p>
-  <p><b>⚡ Team buy alerts.</b> A separate fast watcher checks the proven teams' wallets about every 20 seconds and pushes an alert for any buy of $50 or more on a token under a week old. Each alert says how many seconds after the buy it was seen. Tokens that can't be sold are skipped, and risky ones are marked ⚠.</p>
+  <p><b>Scam filter.</b> Every token is checked before it can become a buy signal: at least $10K of real liquidity, market cap not more than 100x the liquidity, 100+ holders, the top 10 wallets holding no more than 75%, not a honeypot (you can sell), and on Solana the creator cannot mint more or freeze wallets. Tokens that fail are hidden on every tab (the Live feed too) and never sent to your phone. Each tab has a button to show them, marked ⚠ with the reason. Also flagged: <b>copycats</b> (an earlier token with the same name on the same chain ran 3x bigger and past $300K, or the name was already used by 2+ other tokens this week), a <b>dump ring</b> active in the last 24h, and <b>flagged teams</b> buying (amber ⚠: shown, never alerted). On Hot now, tokens only unproven crews bought are marked and sink below proven-team tokens.</p>
+  <p><b>Auto-found teams.</b> The scanner also hunts for teams by itself. Every pass it pulls the trades of young tokens (under 12 hours old, with $5K+ liquidity), on every chain, and records every wallet buying $50 or more. A day later it checks whether each token went 2x or more above that wallet's entry, and reached at least $100K. Wallets that keep hitting (3+ hits at 50%+) become "Auto-found crews", together with any wallets that bought in the same seconds as them on two or more of those tokens. They are watched like any other team. Ones with 4+ hits at 60%+ can drive buy signals and ⚡ alerts, but only once copying their buys (buy with them, sell when they sell) has stopped losing money over 5+ trades: in the Dec 24 audit, auto-found crews that looked good on paper were one farm buying serial copies of the same names, and 91% of the tokens they alerted died.</p>
+  <p><b>⚡ Team buy alerts.</b> A separate fast watcher checks the proven teams' wallets about every 20 seconds and pushes an alert for any buy of $50 or more on a token under a week old. Each alert says how many seconds after the buy it was seen. Tokens that can't be sold, copycats, and tokens a dump ring is active in are skipped; risky ones (a flagged team also buying, market cap under $30K, holders concentrated) are sent marked ⚠. Dump rings, flagged teams, unproven crews and auto-found crews without a winning copy record never trigger one.</p>
   <p><b>KOLs tab.</b> Grades public KOLs on one question: would copying their buys have made you money? Follow: copying them 5 minutes late made money on average and won at least about a third of the time. Watch: break-even or mixed. Don't follow: copying them lost money. Exit liquidity: they usually sell before you could get in, so their followers are who they sell to. Avoid (dump ring): wallets were caught selling into their buyers. KOL wallets never trigger buy signals on their own.</p>
   <p><b>Follow score.</b> The team grade comes from the research: how often a team was early on tokens that later ran. Our backtest of 676 team buys over 3 days found that grade does not tell you whether copying the team makes money. Teams that are always early include the ones that dump on their followers. So every team also gets a live <b>Follow</b> score: the median change in market cap since each of its buys in the last 3 days. A buy signal now needs at least one proven team whose Follow score is zero or better over 5+ buys.</p>
   <p><b>Dump rings (the Cupsey pattern).</b> Some wallets buy a token before a KOL calls it, or are sent tokens by the deployer, then sell into the followers the moment the KOL buys. Teams caught doing this are marked ⚠ on the Teams tab and never trigger buy signals. This is checked live: a team that sells tokens it never bought gets flagged automatically. Known KOL dump-ring wallets (Cupsey's side wallets and others we found) are watched too. Any token they touch, or that insiders dump without ever buying, is marked ⚠ and blocked from signals.</p>
@@ -660,7 +661,7 @@ function gKind(g){
 }
 function gEntries(g){
   const b=GB&&GB.g[g.id];
-  if(b){const T=arr(GB.t);return{src:'book',E:arr(b.e).filter(Array.isArray).map(r=>{const t=arr(T[r[0]]);return{chain:str(t[0]||g.chain),ca:str(t[1]),sym:str(t[2]||'?'),f:num(r[1])||0,l:num(r[2])||0,e:num(r[3]),p:num(r[4]),n:num(r[5]),s:num(r[6]),ui:num(r[7])||0,uo:num(r[8])||0,nw:cnt(r[9]),nb:cnt(r[10])}})}}
+  if(b){const T=arr(GB.t);return{src:'book',E:arr(b.e).filter(Array.isArray).map(r=>{const t=arr(T[r[0]]);return{chain:str(t[0]||g.chain),ca:str(t[1]),sym:str(t[2]||'?'),f:num(r[1])||0,l:num(r[2])||0,e:num(r[3]),p:num(r[4]),n:num(r[5]),s:num(r[6]),ui:num(r[7])||0,uo:num(r[8])||0,nw:cnt(r[9]),nb:cnt(r[10])}}),X:Array.isArray(b.x)?b.x:null,XS:num(b.xs)||0}}
   const H={},hm=hotMap();   // fallback: only the few hours moves.json keeps
   for(let i=D.moves.length-1;i>=0;i--){const m=D.moves[i];if(!m.ca||!arr(m.groups).includes(g.id))continue;
     const k=str(m.chain)+'|'+str(m.ca),ts=num(m.ts)||0,v=num(m.mc);let x=H[k];
@@ -675,12 +676,15 @@ function gEntries(g){
 function laForGroup(id){return typeof LA==='undefined'?[]:LA.filter(a=>a.kind==='buy'&&laTeams(a.names,a.chain).includes(id))}
 function gLive(g){const R=laForGroup(g.id).filter(a=>now()-a.t<LA_WIN);if(!R.length)return'';
   return`<div class="sec"><h3><span class="ldot s-live"></span>Live: their buys in the last 6 hours</h3><p class="hint">Straight from the fast watcher, seconds after each buy.</p></div><div class="card"><ul class="feed lal">${R.slice(0,6).map(laRow).join('')}</ul></div>`}
-function gStats(E){
+function gStats(E0,X,XS){
+  const E=XS?E0.filter(x=>x.f>XS):E0;   // older tokens were kept only for being among the best: leave them out
   const t=now(),J=E.filter(x=>x.e>0&&x.p>0&&t-x.f>=FRESH),M=J.map(x=>x.p/x.e);
   const C=J.filter(x=>t-x.f>=3600&&(x.s||x.n)).map(x=>Math.max(-1,Math.min(10,(x.s||x.n)/x.e-1)));
   const fs=E.map(x=>x.f).filter(v=>v>0);
-  return{n:E.length,j:J.length,x2:M.filter(v=>v>=2).length,x3:M.filter(v=>v>=3).length,med:median(M),entry:median(E.map(x=>x.e).filter(v=>v>0)),
-    copy:median(C),copyN:C.length,copyWin:C.length?C.filter(v=>v>0).length/C.length:null,usd:E.reduce((s,x)=>s+(x.ui||0),0),
+  const xv=i=>X?cnt(X[i]):0;   // tokens the ledger cap dropped from the list still count in the record
+  return{n:E.length+xv(0),j:J.length+xv(1),x2:M.filter(v=>v>=2).length+xv(2),x3:M.filter(v=>v>=3).length+xv(3),med:median(M),entry:median(E.map(x=>x.e).filter(v=>v>0)),
+    copy:median(C),copyN:C.length,copyWin:C.length?C.filter(v=>v>0).length/C.length:null,usd:E.reduce((s,x)=>s+(x.ui||0),0)+xv(4),
+    usdOut:E.reduce((s,x)=>s+(x.uo||0),0)+xv(5),rolled:xv(0),
     best:J.slice().sort((a,b)=>b.p/b.e-a.p/a.e)[0]||null,since:fs.length?Math.min(...fs):null};
 }
 function gLast(g,E){
@@ -825,7 +829,7 @@ function vGroup(){
   if(!g){$('#view').innerHTML=`${back}<div class="card empty"><b>No group with id ${esc(gid)}.</b><br>It may have been merged or renamed. Find it again on the Teams tab.</div>`;return}
   if(GBAT===-1){$('#view').innerHTML=`${back}<div class="card empty">Loading ${esc(g.nick||g.name||g.id)}…</div>`;return}
   const cw=$('#view').clientWidth||800;
-  const {src,E}=gEntries(g),S=gStats(E),K=g.kind==='kol'?arr(D.kols).find(r=>r.id===g.id):null;
+  const {src,E,X,XS}=gEntries(g),S=gStats(E,X,XS),K=g.kind==='kol'?arr(D.kols).find(r=>r.id===g.id):null;
   const b=GB&&GB.g[g.id],last=gLast(g,E),wk=b?num(b.wk):null,stt=gStatus(last&&last.ts,wk),adv=gAdvice(g,S,K),kd=gKind(g);
   const n=gWallets(g).length,L=cnt(g.legit);
   const ex=arr(D.meta&&D.meta.exchanges&&D.meta.exchanges.dropped).filter(x=>x&&x.group===g.id).length||cnt(g.exchange_cleaned||g.cleaned);
