@@ -161,7 +161,7 @@ class GT:
     gap = 2.2       # free tier: 30 calls / minute
     win = 60.0      # GT counts calls per minute
     cap_max = 30
-    cap_min = 4
+    cap_min = 12      # Dec 24 live pass: a floor of 4 halved successful GT calls (32 vs 42 per pass)
     cap = 30        # calls allowed per rolling minute, learned from the 429s
     last = 0.0
     calls = 0
