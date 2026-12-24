@@ -1,1 +1,1 @@
-{"errors":["buyers Ethereum|0x99342b88c4fa3b53b4d 'NoneType' object is not subscriptable"],"gt_calls":396,"gt_429":162,"rpc_calls":5269,"rpc_err":2441,"stage":"candles","ours":3387,"universe_reused":357,"candidates":268,"ds_calls":9,"alive_winners":10,"buyers_done":15,"candles_done":225}
+{"errors":["buyers Ethereum|0x99342b88c4fa3b53b4d 'NoneType' object is not subscriptable"],"gt_calls":470,"gt_429":193,"rpc_calls":7320,"rpc_err":3429,"stage":"candles","ours":3387,"universe_reused":357,"candidates":268,"ds_calls":9,"alive_winners":10,"buyers_done":23,"candles_done":268}
