@@ -287,7 +287,31 @@ def stage_candles(pools, ours_mc):
                                supply=(d['fdv'] / d['price']) if d.get('fdv') and d.get('price') else None,
                                liq=d.get('liq'), vol24=d.get('vol24'), sym=d.get('sym'), top_pools=[d['pair']])
     save('diag.json', DIAG)
+    # still past $500K with real liquidity and launched this month: a winner without needing its price history.
+    # Their first buyers are read now, while the price history downloads (slow, rate limited) run below.
+    nowin = 0
+    for _, chain, ca in cand:
+        k = f'{chain}|{ca}'
+        t = toks.get(k)
+        if not t:
+            continue
+        d = t.get('ds') or {}
+        mc = t.get('mc') or t.get('fdv') or d.get('mc') or d.get('fdv') or 0
+        liq = max(t.get('liq') or 0, d.get('liq') or 0)
+        cr = [p.get('created') for p in pools.get((chain, ca), []) if p.get('created')] + ([d['created']] if d.get('created') else [])
+        created = min(cr) if cr else None
+        t['created'] = created
+        if mc >= 500_000 and mc <= 3e9 and liq >= 20_000 and created and created >= NOW - DAYS * 86400:
+            t['alive_win'] = True
+            TOKS[k] = t
+            if EX is not None and k not in SUBMITTED:
+                SUBMITTED.add(k)
+                LIVE.append(EX.submit(one, ('win_now', k)))
+                nowin += 1
+    DIAG['alive_winners'] = nowin
+    save('diag.json', DIAG)
     n = 0
+    cand.sort(key=lambda c: (bool((toks.get(f'{c[1]}|{c[2]}') or {}).get('alive_win')), -c[0]))
     for _, chain, ca in cand:
         if left() < BUDGET * 0.45:
             DIAG['candles_stopped_at'] = n
@@ -315,7 +339,8 @@ def stage_candles(pools, ours_mc):
         n += 1
         TOKS[k] = t
         kind = classify(t)
-        if kind and EX is not None and len(LIVE) < 400:
+        if kind and EX is not None and len(LIVE) < 400 and k not in SUBMITTED:
+            SUBMITTED.add(k)
             LIVE.append(EX.submit(one, (kind, k)))
         collect()
         if n % 25 == 0:
@@ -560,7 +585,7 @@ def sol_buyers(t, end_ts, cap=300, max_pages=2500):
 def one(item):
     kind, k = item
     t = TOKS[k]
-    start = min([x for x in [t.get('first_candle')] if x] or [NOW])
+    start = min([x for x in [t.get('first_candle'), t.get('created')] if x] or [NOW])
     end = t.get('t_500k') or (start + 6 * 3600)
     end = max(end + 3600, start + 2 * 3600)       # through the hour it first touched $500K
     end = min(end, start + 48 * 3600)
@@ -578,6 +603,7 @@ def one(item):
 TOKS = {}
 BUYERS = {}
 LIVE = []
+SUBMITTED = set()
 
 
 def classify(t):
@@ -662,8 +688,18 @@ def main():
     else:
         global EX
         EX = ThreadPoolExecutor(3)
-        pools = universe(ours)
-        save('universe.json.gz', {f'{c}|{a}': v for (c, a), v in pools.items()}, gz=True)
+        up = os.path.join(OUT, 'universe.json.gz')
+        pools = None
+        if os.path.exists(up):
+            try:
+                pools = {tuple(k.split('|', 1)): v for k, v in json.load(gzip.open(up, 'rt')).items()}
+                DIAG['universe_reused'] = len(pools)
+            except Exception as e:
+                err(f'universe reuse {e}')
+                pools = None
+        if not pools:
+            pools = universe(ours)
+            save('universe.json.gz', {f'{c}|{a}': v for (c, a), v in pools.items()}, gz=True)
         toks = stage_candles(pools, ours_mc)
     save('diag.json', DIAG)
     stage_buyers(toks)
