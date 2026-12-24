@@ -1,7 +1,7 @@
 """One-off research job (read-only): which coins launched in the last ~30 days ran past $500K on our five chains,
 when did they cross it, and which wallets bought them before that. Writes research_out/ for offline analysis.
 Nothing here trades, signs or posts anything; it only reads public APIs (GeckoTerminal, public RPC nodes)."""
-import json, os, sys, time, gzip, threading, urllib.request, urllib.error, datetime as dt
+import json, os, re, sys, time, gzip, threading, urllib.request, urllib.error, datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 
 OUT = 'research_out'
@@ -14,7 +14,7 @@ NETS_ALL = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'eth',
 ONLY = os.environ.get('CHAIN')
 NETS = {k: v for k, v in NETS_ALL.items() if not ONLY or k == ONLY}
 DS_CHAIN = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'ethereum', 'Robinhood': 'robinhood'}
-EVM = {'BSC': ['https://bsc-rpc.publicnode.com', 'https://rpc-bsc.48.club', 'https://bsc.drpc.org'],
+EVM = {'BSC': ['https://bsc.drpc.org', 'https://bsc-mainnet.public.blastapi.io', 'https://binance.llamarpc.com', 'https://1rpc.io/bnb'],
        'Base': ['https://base-rpc.publicnode.com', 'https://base.gateway.tenderly.co', 'https://mainnet.base.org'],
        'Ethereum': ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'],
        'Robinhood': ['https://rpc.mainnet.chain.robinhood.com', 'https://rpc.nodeflare.app/robinhood/public']}
@@ -301,7 +301,9 @@ def stage_candles(pools, ours_mc):
         cr = [p.get('created') for p in pools.get((chain, ca), []) if p.get('created')] + ([d['created']] if d.get('created') else [])
         created = min(cr) if cr else None
         t['created'] = created
-        if mc >= 500_000 and mc <= 3e9 and liq >= 20_000 and created and created >= NOW - DAYS * 86400:
+        sane = liq > 0 and mc <= 150 * liq                   # $2.8B 'TRON TRC20' on $24K liquidity is a fake, not a winner
+        t['sane'] = sane
+        if sane and mc >= 500_000 and mc <= 3e9 and liq >= 20_000 and created and created >= NOW - DAYS * 86400:
             t['alive_win'] = True
             TOKS[k] = t
             if EX is not None and k not in SUBMITTED:
@@ -445,7 +447,8 @@ def evm_buyers(t, start_ts, end_ts, cap=400):
     head_ts = int(hb['timestamp'], 16)
     b0 = block_at(urls, start_ts - 600, head, head_ts)
     b1 = block_at(urls, end_ts, head, head_ts)
-    rng = 5000
+    rng = 100 if chain == 'BSC' else 5000
+    cap = 100 if chain == 'BSC' else None
     b = b0
     logs = []
     while b <= b1 and left() > 300:
@@ -453,6 +456,10 @@ def evm_buyers(t, start_ts, end_ts, cap=400):
         try:
             got = rpc(urls, 'eth_getLogs', [{'fromBlock': hex(b), 'toBlock': hex(e), 'address': ca, 'topics': [TRANSFER]}], tries=2)
         except Exception as ex:
+            m = re.search(r'(?:over|to 0 - |only|max(?:imum)?[^0-9]{0,20})\s*(\d+)\s*blocks?', str(ex))
+            if m and int(m.group(1)) < rng:
+                rng = cap = max(10, int(m.group(1)))
+                continue
             if rng > 50:
                 rng = max(50, rng // 4)
                 continue
@@ -461,7 +468,7 @@ def evm_buyers(t, start_ts, end_ts, cap=400):
         logs += got or []
         b = e + 1
         if len(got or []) < 2000:
-            rng = min(rng * 2, 20000)
+            rng = min(rng * 2, cap or 20000)
         if len({('0x' + l['topics'][2][-40:]) for l in logs if len(l.get('topics', [])) == 3}) > cap * 2:
             break
     if not logs:
@@ -475,7 +482,7 @@ def evm_buyers(t, start_ts, end_ts, cap=400):
     addrs.discard('0x' + '0' * 40)
     al = sorted(addrs)[:3000]
     codes = rpc_batch(urls, [('eth_getCode', [a, 'latest']) for a in al])
-    is_c = {a: bool(c and c not in ('0x', '0x0')) for a, c in zip(al, codes)}
+    is_c = {a: bool(c and c not in ('0x', '0x0') and not str(c).startswith('0xef0100')) for a, c in zip(al, codes)}   # 0xef0100.. = EIP-7702 delegated wallet
     # transfers grouped by tx: a buy is token leaving a contract (pool / curve / router) and landing on an EOA
     by_tx = {}
     for l in logs:
@@ -592,6 +599,8 @@ def one(item):
     try:
         if t['chain'] == 'Solana':
             b, info = sol_buyers(t, end)
+        elif t['chain'] == 'BSC':
+            b, info = evm_buyers(t, start - 900, min(end, start + 2 * 3600))   # free BSC history: 100 blocks per call
         else:
             b, info = evm_buyers(t, start - 6 * 3600, end)   # pools can be listed hours after the first trades
         return k, dict(kind=kind, buyers=b, info=info, start=start, end=end)
@@ -613,7 +622,9 @@ def classify(t):
     if t['first_candle'] < NOW - DAYS * 86400 - 86400 * 9:
         return None
     h = t.get('hours_over_500k') or 0
-    return 'win' if h >= 6 else 'dump' if h < 3 else None
+    if h >= 6:
+        return 'win' if t.get('sane', True) else None
+    return 'dump' if h < 3 else None
 
 
 def stage_buyers(toks):
