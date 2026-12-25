@@ -403,13 +403,26 @@ function vHot(){
 }
 
 /* ---------- Best last 7 days ---------- */
+function bigCatches(){
+  // Dec 25: the early buys that ran (gold crews' verified buy history, stars_trades.json): bought small, went big.
+  const wk=Date.now()/1000-7*86400,rows=[];
+  for(const [id,c] of Object.entries(STT||{}))for(const t of arr(c&&c.trades)){const e=num(t.mc_buy),p=num(t.peak);if(!e||!p||num(t.buy_ts)<wk||p<5*e||p<300000)continue;
+    if(chain!=='All'&&chain!=='Ethereum')continue;rows.push({id,...t,x:p/e})}
+  const seen=new Set(),R=rows.sort((a,b)=>b.x-a.x).filter(r=>{const k=r.id+r.ca;if(seen.has(k))return false;seen.add(k);return true});
+  if(!R.length)return'';
+  const under=R.filter(r=>num(r.mc_buy)<10000).length,mil=R.filter(r=>num(r.peak)>=1e6).length;
+  return`<div class="callout hero c-win"><div class="k">🏆 Biggest early catches · last 7 days</div><div class="big">${plural(R.length,'coin')} our gold teams bought early that then ran · ${under} bought under $10K · ${mil} went past $1M</div>
+  <div class="hs">Each row is a real on-chain buy: when the team bought, the market cap at that minute, how high it went after, and where it is now. Your phone alert for these teams arrives seconds after their buy.</div>
+  <div class="scroll"><table class="mini"><thead><tr><th>Coin</th><th>Team</th><th>They bought</th><th class="n">MC at their buy</th><th class="n">Peak after</th><th class="n">Gain</th><th class="n">They sold at</th><th class="n">Now</th></tr></thead><tbody>
+  ${R.slice(0,40).map(r=>`<tr class="winrow"><td><a href="${gmgn('Ethereum',r.ca)}" target="_blank" rel="noopener"><b>${esc(r.sym)}</b></a> <span class="tag">Ethereum</span>${num(r.mc_buy)<10000?' <span class="tag up">bought under $10K</span>':''}${num(r.peak)>=1e6?' <span class="tag star-win">$1M+</span>':''}</td><td>${teamChip(r.id)}</td><td>${dt(r.buy_ts)} <span class="muted">(${ago(r.buy_ts)})</span></td><td class="n">${usd(r.mc_buy)}</td><td class="n up"><b>${usd(r.peak)}</b></td><td class="n up"><b>${fx(r.x)}</b></td><td class="n">${r.sold_mc?usd(r.sold_mc):'—'}</td><td class="n">${usd(r.now)}</td></tr>`).join('')}
+  </tbody></table></div></div>`}
 function vBest(){
   const all0=D.hot.filter(h=>inChain(h)&&num(h.change)!=null&&freshOK(h)&&match(h)),all=all0.filter(safeOK),nRisk=all0.length-all.length;
   const n=all.length,upN=all.filter(h=>num(h.change)>0).length,med=median(all.map(h=>num(h.change))),dbl=all.filter(h=>num(h.change)>=1).length;
   const rows=[...all].sort((a,b)=>bestMode==='best'?num(b.change)-num(a.change):num(a.change)-num(b.change));
   const b0=all.slice().sort((a,b)=>num(b.change)-num(a.change))[0];
   const hx=b0?hero('Best in the last 7 days',`${tokLink(b0)} <span class="muted" style="font-weight:400">${esc(b0.chain||'?')}</span> · <span class="up">${pctTxt(num(b0.change))}</span> since the first team buy`,`MC <b>${usd(b0.mc_first)}</b> at the first team buy, <b>${usd(b0.mc_now)}</b> now · first bought ${ago(b0.first_buy)} · overall <b>${n?Math.round(100*upN/n):0}%</b> of ${n} tokens are up, median ${pct(med)}<div class="teams" style="margin-top:6px">${chips(b0.groups,4)}</div>`,num(b0.change)>0?'up':'down'):hero('Best in the last 7 days','No tokens to rank yet','','faint');
-  $('#view').innerHTML=`${hx}<p class="lead">Every token a team bought in the last 7 days, ranked by how far its market cap has moved since the first team buy. This is the honest scoreboard: the losers are shown too.</p>${freshBar()}
+  $('#view').innerHTML=`${bigCatches()}${hx}<p class="lead">Every token a team bought in the last 7 days, ranked by how far its market cap has moved since the first team buy. This is the honest scoreboard: the losers are shown too.</p>${freshBar()}
   <div class="summary">
     <div class="kpi"><span>Tokens tracked</span><b>${n}</b></div>
     <div class="kpi"><span>Up since first team buy</span><b>${n?Math.round(100*upN/n)+'%':'—'}</b><div class="meter${n?'':' none'}"><i style="width:${n?(100*upN/n).toFixed(1):0}%"></i></div></div>
