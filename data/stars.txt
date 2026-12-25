@@ -1,4 +1,5 @@
 # Hand-verified winning teams (Dec 24 audit). id|badge|why
+# badge: pick = copy-trade pick (🎯, gold on the site, top-priority push if it alerts)
 # badge: win = verified winning crew, highlighted in gold and pushed as "🏆 WINNING CREW BUY" (top priority)
 #        win-watch = same kind of record, highlighted on the site only (no phone alerts)
 # Peaks are from GeckoTerminal hourly candles with real liquidity, each held above $500K for hours.
@@ -9,4 +10,8 @@ XC:E-C12|win|Ethereum launch network (the FLOKIMAS team, 728 wallets incl. deplo
 XC:E-C10|win-watch|Ethereum launch crew, 9 coins past $500K (16 misses): SP $27M, ULTIMATE $7.2M, DAUGHTER $7M, SP #2 $3.6M, PEI $2.8M, ELONMAS $1.6M and more. Shares wallets with a dev farm flagged for dumping, so no phone alerts
 XC:E-S01|win|Independent Ethereum trader: 39 coins in 3 weeks, 12 went past $500K and 28 did 5x+ after its buy (TAC $2K to $24.5M, Cheese $61K to $16.6M, DAUGHTER $20K to $7M)
 XC:E-S02|win|Ethereum launch sniper buying at $1-2K: FLOKIMAS to $24M (sold about $14.9M), TAC to $24.5M, SANTAPEPE to $9.6M; 4 of 10 coins past $500K
-XC:E-C13|win-watch|Ethereum launch crew, 9 wallets buying in the same second: wojak $2K to $9.9M, WORK $2K to $6.2M, MEME $1.4K to $660K, LAURA $3K to $434K; +$703K in 30 days (GMGN), but many misses between the hits
+XC:E-C13|win|Ethereum launch crew, 9 wallets buying in the same second: wojak $2K to $9.9M, WORK $2K to $6.2M, MEME $1.4K to $660K, LAURA $3K to $434K; +$703K in 30 days (GMGN), but many misses between the hits
+XC:E-S03|pick|Ethereum copy-trade pick: profit on LAURA, CLAUDIA and WORK, often a minute after the C13 crew, 53 buys a month
+XS:CP-03|pick|Solana copy-trade pick: profit on PQC ($15K to $810K), HOGE and LIANG, 97 buys a month
+XS:CP-01|pick|Solana copy-trade pick (bot pace, site only): profit on 8 winners incl. DMR and BROK, +$145K in 30 days
+XS:CP-02|pick|Solana copy-trade pick (bot pace, site only): profit on DMR, BROK, ORDYNALS, CONCENTRIC, +$50K in 30 days
