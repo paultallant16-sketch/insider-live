@@ -129,7 +129,7 @@ a.gl{color:var(--text)}a.gl:hover{color:var(--blue);text-decoration:none}
 .lbtn{background:var(--chip);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
 .lk{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.02em;padding:1px 8px;border-radius:999px;background:var(--chip);color:var(--text);white-space:nowrap;vertical-align:1px}
 .lk.k-buy{background:var(--green);color:var(--bg)}.lk.k-signal{background:var(--hot);color:#fff}.lk.k-failed{background:var(--red);color:#fff}
-.tag.warn{color:var(--amber);border-color:var(--amber)}.tag.star-win{color:#1a1300;background:#f5b400;border-color:#f5b400;font-weight:700}.tag.star-money{color:#d99a00;border-color:#f5b400;font-weight:600}.tok.win{border-color:#f5b400;box-shadow:0 0 0 2px rgba(245,180,0,.45)}tr.winrow td{background:rgba(245,180,0,.10)}.winbar{display:inline-block;background:#f5b400;color:#1a1300;font-weight:800;border-radius:8px;padding:3px 9px;font-size:12px;letter-spacing:.2px}.mini{font-size:12px}.mini td,.mini th{padding:3px 8px}.winbar.m{background:transparent;color:#d99a00;border:1px solid #f5b400}.callout.c-win{border-left-color:#f5b400;background:rgba(245,180,0,.08)}.tag.wake{color:var(--violet);border-color:var(--violet)}
+.tag.warn{color:var(--amber);border-color:var(--amber)}.tag.star-win{color:#1a1300;background:#f5b400;border-color:#f5b400;font-weight:700}.tag.star-money{color:#d99a00;border-color:#f5b400;font-weight:600}.tok.win{border-color:#f5b400;box-shadow:0 0 0 2px rgba(245,180,0,.45)}tr.winrow td{background:rgba(245,180,0,.10)}.winbar{display:inline-block;background:#f5b400;color:#1a1300;font-weight:800;border-radius:8px;padding:3px 9px;font-size:12px;letter-spacing:.2px}.mini{font-size:12px}.mini td,.mini th{padding:3px 8px}.winbar.m{background:transparent;color:#d99a00;border:1px solid #f5b400}.copytab{color:#f5b400!important;font-weight:700}.pick{border:2px solid #f5b400;border-radius:14px;padding:14px 16px;margin:12px 0;background:rgba(245,180,0,.06)}.pick h3{margin:0 0 4px;font-size:17px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}.pick .rk{background:#f5b400;color:#1a1300;border-radius:8px;padding:1px 9px;font-weight:800}.pick .nums{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0;font-size:13px}.pick .nums b{font-size:15px}.pick ul.why{margin:6px 0 8px 18px;padding:0;font-size:13px}.pick ul.why li{margin:2px 0}.addr{font-family:ui-monospace,monospace;font-size:12px;word-break:break-all;color:var(--muted)}.callout.c-win{border-left-color:#f5b400;background:rgba(245,180,0,.08)}.tag.wake{color:var(--violet);border-color:var(--violet)}
 .wt{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}.wt .tag{white-space:normal;text-align:left}
 .toast{position:fixed;top:12px;left:50%;transform:translate(-50%,-160%);visibility:hidden;width:min(560px,calc(100% - 24px));background:var(--panel);border:1px solid var(--green);border-radius:14px;padding:12px 14px;box-shadow:0 12px 32px rgba(0,0,0,.35);z-index:50;transition:transform .25s,visibility .25s;overflow-wrap:anywhere}
 .toast.show{transform:translate(-50%,0);visibility:visible}.toast.bad{border-color:var(--red)}
@@ -162,6 +162,7 @@ a.gl{color:var(--text)}a.gl:hover{color:var(--blue);text-decoration:none}
   <button data-v="signals" class="sigtab on">Buy signals</button>
   <button data-v="hot">Hot now</button>
   <button data-v="best">Best last 7 days</button>
+  <button data-v="copy" class="copytab">🎯 Copy-trade picks</button>
   <button data-v="feed">Live feed</button>
   <button data-v="teams">Teams</button>
   <button data-v="kols">KOLs</button>
@@ -183,7 +184,7 @@ a.gl{color:var(--text)}a.gl:hover{color:var(--blue);text-decoration:none}
 const CH=['All','Solana','Robinhood','BSC','Base','Ethereum'];
 const GM={Solana:'sol',Robinhood:'robinhood',BSC:'bsc',Base:'base',Ethereum:'eth'};
 const DS={Solana:'solana',Robinhood:'robinhood',BSC:'bsc',Base:'base',Ethereum:'ethereum'};
-const VIEWS=['signals','hot','best','feed','teams','kols','book','alerts','new','how'];
+const VIEWS=['signals','hot','best','copy','feed','teams','kols','book','alerts','new','how'];
 const NTFY_TOPIC='insider-live-49ab55a62a52',NTFY_URL='https://ntfy.sh/'+NTFY_TOPIC;
 const PROVEN_GRADES=new Set(['Elite','Strong','Tested']);
 const AGE_MAX=72,FEED_MIN=100,HOT_MIN=200;
@@ -238,10 +239,10 @@ const rowsOf=x=>arr(x&&x.rows).filter(r=>r&&typeof r==='object');
 async function load(){
   if(loading)return;loading=true;
   try{
-    const [m,g,a,d,h,meta,s,k,sc,gb,stt]=await Promise.all(['moves.json','groups.json','alerts.json','discovery.json','hot.json','meta.json','signals.json','kols.json','scorecard.json','groupbook.json','stars_trades.json'].map(j));
+    const [m,g,a,d,h,meta,s,k,sc,gb,stt,cpt]=await Promise.all(['moves.json','groups.json','alerts.json','discovery.json','hot.json','meta.json','signals.json','kols.json','scorecard.json','groupbook.json','stars_trades.json','copytrade.json'].map(j));
     GB=gb&&gb.g&&typeof gb.g==='object'&&Array.isArray(gb.t)?gb:null;
     D={moves:rowsOf(m).sort((x,y)=>(num(y.ts)||0)-(num(x.ts)||0)),groups:rowsOf(g),kols:rowsOf(k),card:(sc&&sc.chains)||{},alerts:rowsOf(a),disc:rowsOf(d),hot:h?rowsOf(h):null,sig:s?rowsOf(s):null,meta:meta||{}};
-    STT=(stt&&stt.crews)||{};
+    STT=(stt&&stt.crews)||{};CPT=cpt&&Array.isArray(cpt.picks)?cpt:null;
     GMAP=Object.fromEntries(D.groups.filter(x=>x.id!=null).map(x=>[x.id,x]));
     if(!D.hot)D.hot=buildHot();
     lastLoad=Date.now();GBAT=lastLoad;
@@ -314,7 +315,7 @@ function render(keep){
   const same=view===lastView,open=same?[...document.querySelectorAll('#view details[open]')].map(d=>d.dataset.id):[];
   const sc=$('#view .scroll'),st=keep&&same&&sc?sc.scrollTop:0;
   const gv=view==='group';$('#filters').style.display=gv?'none':'';$('#kpis').style.display=gv?'none':'';
-  try{({group:vGroup,signals:vSignals,hot:vHot,best:vBest,feed:vFeed,teams:vTeams,kols:vKols,book:vBook,alerts:vAlerts,new:vNew,how:vHow}[view]||vSignals)()}
+  try{({group:vGroup,signals:vSignals,hot:vHot,best:vBest,copy:vCopy,feed:vFeed,teams:vTeams,kols:vKols,book:vBook,alerts:vAlerts,new:vNew,how:vHow}[view]||vSignals)()}
   catch(e){console.error(e);$('#view').innerHTML='<div class="card empty">Something in the data could not be shown on this tab. It will retry on the next refresh.</div>'}
   if(open.length)document.querySelectorAll('#view details').forEach(d=>{if(open.includes(d.dataset.id))d.open=true});
   const sc2=$('#view .scroll');if(sc2&&st)sc2.scrollTop=st;
@@ -1046,6 +1047,41 @@ function laPanel(){
   const body=R.length?`<div class="card"><ul class="feed lal">${shown.map(laRow).join('')}</ul></div>${R.length>6?`<div class="bar seg"><button data-lm="1">${laMore?'Show the latest 6':'Show all '+R.length+' alerts'}</button></div>`:''}`
     :`<div class="card empty">${laState==='offline'?'<b>Live alerts are unreachable right now.</b><br>The rest of the page still works and refreshes every 2 minutes. Alerts will appear here once the connection is back.':laState!=='live'&&!laPolled?'Connecting to live alerts…':'<b>No team-buy alerts in the last 6 hours.</b><br>The watcher posts every proven-team buy of $50+ here within seconds.'}</div>`;
   return head+body;
+}
+
+/* ---------- Copy-trade picks ---------- */
+let CPT=null;
+const wlink=(c,w)=>esc(`https://gmgn.ai/${net(GM,c)}/address/${encodeURIComponent(str(w))}`);
+function cpTrades(p){const T=arr(p.trades).filter(t=>num(t.profit)>0||t.rank!=null).slice(0,6);if(!T.length)return'';
+  return`<div class="scroll"><table class="mini"><thead><tr><th>Winner it traded</th><th class="n">MC when it bought</th><th class="n">Peak</th><th class="n">Room it caught</th><th class="n">Its profit</th><th class="n hide-m">Buyer #</th></tr></thead><tbody>${T.map(t=>{const e=num(t.emc),pk=num(t.peak);return`<tr class="${e&&pk&&pk>=5*e?'winrow':''}"><td><a href="${gmgn(p.chain,t.ca)}" target="_blank" rel="noopener"><b>${esc(t.sym)}</b></a>${e&&e<10000?' <span class="tag up">bought under $10K</span>':''}${pk&&pk>=1e6?' <span class="tag star-win">$1M+</span>':''}</td><td class="n">${e?usd(e):'—'}</td><td class="n">${pk?usd(pk):'—'}</td><td class="n up">${e&&pk&&pk>e?'<b>'+fx(pk/e)+'</b>':'—'}</td><td class="n ${num(t.profit)>0?'up':'down'}">${num(t.profit)?usd(t.profit):'—'}</td><td class="n hide-m">${t.rank!=null?'#'+(t.rank+1):'—'}</td></tr>`}).join('')}</tbody></table></div>`}
+function cpCard(p,i){const live=num(p.last);
+  return`<div class="pick"><h3><span class="rk">#${i+1}</span> <span class="tag">${esc(p.chain)}</span> <a href="${wlink(p.chain,p.w)}" target="_blank" rel="noopener">${short(p.w)}</a>${p.team?' '+teamChip(p.team):''}${p.label?` <span class="tag star-money">your label: ${esc(p.label)}</span>`:''}${arr(p.tags).includes('kol')?' <span class="tag warn">KOL</span>':''}</h3>
+  <div class="addr">${esc(p.w)}</div>
+  <div class="nums"><span>30-day profit <b class="up">${usd(p.rp30)}</b></span><span>7-day <b class="${num(p.rp7)>=0?'up':'down'}">${usd(p.rp7)}</b></span><span>Return on spend (30d) <b>${num(p.roi)!=null?Math.round(p.roi).toLocaleString('en-US')+'%':'—'}</b></span><span>Buys (30d) <b>${cnt(p.buys30)}</b></span><span>Winners it profited on <b>${cnt(p.fam)}</b></span><span>Last trade <b>${live?ago(live):'—'}</b></span></div>
+  <ul class="why">${arr(p.why).map(x=>`<li>${esc(x)}</li>`).join('')}</ul>${cpTrades(p)}</div>`}
+function cpRows(L,cols){return`<div class="card scroll"><table><thead><tr><th>Wallet</th><th class="n">30d profit</th><th class="n hide-m">Return</th><th class="n hide-m">Buys 30d</th><th>${cols}</th></tr></thead><tbody>${L.map(p=>`<tr><td><span class="tag">${esc(p.chain)}</span> <a href="${wlink(p.chain,p.w)}" target="_blank" rel="noopener">${short(p.w)}</a>${p.team?' '+teamChip(p.team):''}${p.label?`<div class="chain">your label: ${esc(p.label)}</div>`:''}</td><td class="n ${num(p.rp30)>=0?'up':'down'}">${usd(p.rp30)}</td><td class="n hide-m">${num(p.roi)!=null?Math.round(p.roi).toLocaleString('en-US')+'%':'—'}</td><td class="n hide-m">${cnt(p.buys30).toLocaleString('en-US')}</td><td>${esc(arr(p.why).join(' · '))}${arr(p.trades).filter(t=>num(t.profit)>500).length?`<div class="chain">won on: ${arr(p.trades).filter(t=>num(t.profit)>500).slice(0,4).map(t=>esc(t.sym)+(num(t.emc)?' (in at '+usd(t.emc)+')':'')).join(', ')}</div>`:''}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">None.</td></tr>'}</tbody></table></div>`}
+function cpCrew(f){const c=CPT&&CPT.crew;if(!c||!f(c))return'';const W=arr(c.wallets);
+  return`<div class="pick"><h3><span class="rk">Best to follow</span> <span class="tag">Ethereum</span> ${teamChip(c.id)} <span class="winbar">🏆 ${plural(W.length,'wallet')}, one operator</span></h3>
+  <div class="nums"><span>Made together (30d, GMGN) <b class="up">${usd(c.rp30)}</b></span><span>Winners they caught <b>${plural(arr(c.coins).filter(x=>num(x.profit)>3000).length,'coin')}</b></span></div>
+  <ul class="why">${arr(c.proof).map(x=>`<li>${esc(x)}</li>`).join('')}<li>Do not copy one wallet blindly: they buy at launch, so you will pay more. Their buy is the signal, and your phone alert for this crew arrives seconds after it.</li></ul>
+  <div class="scroll"><table class="mini"><thead><tr><th>Coin</th><th class="n">Lowest MC they bought at</th><th class="n">Peak</th><th class="n">Room</th><th class="n">Wallets in</th><th class="n">Their profit</th></tr></thead><tbody>${arr(c.coins).map(t=>{const e=num(t.emc),pk=num(t.peak);return`<tr class="${e&&pk&&pk>=5*e?'winrow':''}"><td><a href="${gmgn('Ethereum',t.ca)}" target="_blank" rel="noopener"><b>${esc(t.sym)}</b></a>${e&&e<10000?' <span class="tag up">bought under $10K</span>':''}${pk&&pk>=1e6?' <span class="tag star-win">$1M+</span>':''}</td><td class="n">${e?usd(e):'—'}</td><td class="n">${pk?usd(pk):'—'}</td><td class="n up">${e&&pk?'<b>'+fx(pk/e)+'</b>':'—'}</td><td class="n">${cnt(t.n)}</td><td class="n up">${usd(t.profit)}</td></tr>`}).join('')}</tbody></table></div>
+  <details><summary>The ${W.length} wallets</summary>${cpRows(W,'Winners')}</details></div>`}
+function vCopy(){
+  if(!CPT){$('#view').innerHTML='<div class="card empty">The copy-trade check has not been published yet.</div>';return}
+  const f=x=>chain==='All'||x.chain===chain,P=arr(CPT.picks).filter(f),st=CPT.stats||{};
+  const verdict=p=>arr(p.flags).length?arr(p.flags).join(' · '):(num(p.rp30)>=20000?'good record, see picks':'small but clean record');
+  const Y=arr(CPT.yours).filter(f).map(p=>({...p,why:[verdict(p)]}));
+  $('#view').innerHTML=`<div class="callout hero c-win"><div class="k">🎯 Copy-trade picks · checked ${CPT.updated?dt(CPT.updated):''}</div><div class="big">1 crew to follow + ${plural(P.length,'independent trader')} worth copying, out of ${cnt(st.checked).toLocaleString('en-US')} wallets checked</div>
+  <div class="hs">How they were picked: we took ${cnt(st.winners)} coins from the last 14 days that went to $300K–$20M+ (our hot coins plus GMGN's top movers on Solana, Ethereum, BSC and Base). We pulled each coin's first 70 buyers and top 100 traders, ${cnt(st.buyers).toLocaleString('en-US')} wallets in all, then checked the 30-day GMGN record of every wallet that showed up early or profitable on 2+ of them. A pick has to be active in the last 2 days, up $20K+ over 30 days, profitable on 3+ different winners from different launch teams, trade at a pace a person can follow, and not be a bot or an insider who gets tokens for free. "MC when it bought" is its average buy price times the coin's supply.</div>
+  <div class="hs"><b>Leads, not financial advice.</b> You will always buy a little after them and pay more. Use small size, and exit when they exit.</div></div>
+  ${cpCrew(f)}
+  <h3 class="sec">🎯 Independent traders worth copying</h3><p class="lead">Each one trades on its own (no same-second buying with other wallets that we could find) and made money on 3+ different winners.</p>
+  ${P.map(cpCard).join('')||'<div class="card empty">No wallet on this chain passed every check.</div>'}
+  ${chain==='All'||chain==='BSC'?'<div class="callout c-muted"><div class="k">BSC</div><div class="big">No BSC wallet passed yet</div><div class="hs">The early buyers of the 12 recent BSC winners are mostly launchpad snipers and wash traders, and GMGN has not updated their 30-day records, so none could be verified. We keep scanning.</div></div>':''}
+  <h3 class="sec">⚡ Launch insiders: follow their alerts, don't copy their price</h3><p class="lead">Huge returns from very few buys: these wallets get in at launch (often in the launch crew). Copying them means buying far above their price, but when they buy, a launch is happening.</p>${cpRows(arr(CPT.insiders).filter(f),'Why')}
+  <h3 class="sec">👀 Watch list</h3><p class="lead">Clean, active and profitable, but not enough winners yet (or too many trades to follow by hand).</p>${cpRows(arr(CPT.watch).filter(f),'Why')}
+  <h3 class="sec">⛔ Looks smart, but avoid</h3><p class="lead">Big numbers on leaderboards or on one coin, but GMGN's own record shows why you should not copy them.</p>${cpRows(arr(CPT.avoid).filter(f),'Reason')}
+  <h3 class="sec">📒 Wallets from your own research</h3><p class="lead">The wallets you flagged in your other GMGN chats, checked against their 30-day GMGN record today.</p>${cpRows(Y,'Verdict today')}`;
 }
 
 /* ---------- events ---------- */
