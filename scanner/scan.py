@@ -1956,6 +1956,7 @@ def star_of(g, stars, lv=None):
 
 # ---------------------------------------------------------------- top-wallet watch (Dec 25)
 WATCH_BADGES = ('win', 'win-watch', 'pick')
+SPAM_SYM = re.compile(r"discord|t\.me|telegram|https?|www\.|\.(com|io|net|org|xyz|site|app|gg|vip|fun)\b|`gg|claim|airdrop|visit|reward|voucher|\$\s*\d", re.I)
 BAL_OF = '0x70a08231'
 
 
@@ -1995,6 +1996,8 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
             continue
         if (m.get('mc') or 0) and (m.get('usd') or 0) > 0.2 * m['mc']:
             continue                                 # a 'buy' worth over 20% of the market cap: mispriced, not a real buy
+        if SPAM_SYM.search(str(m.get('sym') or '')):
+            continue                                 # airdropped spam token (link / "claim" in its name), not a real buy
         gs = [g for g in m['groups'] if g in top] or [g for g in wteam.get(m['wallet'], ()) if g in top]
         for g in gs:
             p = pos.setdefault((g, m['chain'], m['ca']), dict(chain=m['chain'], ca=m['ca'], sym=m['sym'], first=m['ts'],
