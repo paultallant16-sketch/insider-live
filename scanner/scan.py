@@ -1998,9 +1998,23 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
         gs = [g for g in m['groups'] if g in top] or [g for g in wteam.get(m['wallet'], ()) if g in top]
         for g in gs:
             p = pos.setdefault((g, m['chain'], m['ca']), dict(chain=m['chain'], ca=m['ca'], sym=m['sym'], first=m['ts'],
-                                                              mc_buy=None, bought=0.0, sold=0.0, wallets=set(), last=0))
+                                                              mc_buy=None, bought=0.0, sold=0.0, wallets=set(), last=0,
+                                                              per={}, fb=None, lb=None))
             p['last'] = max(p['last'], m['ts'])
+            # Dec 25 (user): who bought first, how many of the crew's wallets came in, how much each keeps loading
+            pw = p['per'].setdefault(m['wallet'], dict(w=m['wallet'], first=None, first_mc=None, first_usd=None, buys=0,
+                                                       usd_in=0.0, sells=0, usd_out=0.0, last=0))
             if m['side'] == 'buy':
+                u, mc = round(m.get('usd') or 0, 2), (round(m['mc']) if m.get('mc') else None)
+                if pw['first'] is None or m['ts'] < pw['first']:
+                    pw['first'], pw['first_mc'], pw['first_usd'] = m['ts'], mc, u
+                pw['buys'] += 1
+                pw['usd_in'] += u
+                pw['last'] = max(pw['last'], m['ts'])
+                if p['fb'] is None or m['ts'] < p['fb']['ts']:
+                    p['fb'] = dict(ts=m['ts'], w=m['wallet'], usd=round(u), mc=mc)
+                if p['lb'] is None or m['ts'] >= p['lb']['ts']:
+                    p['lb'] = dict(ts=m['ts'], w=m['wallet'], usd=round(u), mc=mc)
                 p['bought'] += m.get('usd') or 0
                 p['wallets'].add(m['wallet'])
                 if m['ts'] <= p['first'] or p['mc_buy'] is None:
@@ -2009,6 +2023,9 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
                                     mc=round(m.get('mc') or 0) or None, w=m['wallet']))
             else:
                 p['sold'] += m.get('usd') or 0
+                pw['sells'] += 1
+                pw['usd_out'] += m.get('usd') or 0
+                pw['last'] = max(pw['last'], m['ts'])
     # prices now
     price = {}
     for chain in set(p['chain'] for p in pos.values()):
@@ -2059,9 +2076,22 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
                         for p in P if (p.get('held_usd') or 0) >= 20 and p.get('mc_now')
                         and p['held_usd'] <= 0.3 * p['mc_now']], key=lambda h: -h['usd'])   # no market cap / held > 30% of it: price unknown
         B = sorted(buys[gid], key=lambda b: -b['ts'])
+        size = len(gwal.get(gid) or ())
+        coins = []
+        for p in sorted([p for p in P if p['fb']], key=lambda p: -p['fb']['ts'])[:15]:
+            per = sorted(p['per'].values(), key=lambda x: (x['first'] is None, x['first'] or 9e18))
+            held = p.get('held_usd') if (p.get('mc_now') and (p.get('held_usd') or 0) <= 0.3 * p['mc_now']) else None
+            coins.append(dict(chain=p['chain'], ca=p['ca'], sym=p['sym'], first_buy=p['fb'], last_buy=p['lb'],
+                              wallets_in=len(p['wallets']), team_size=size,
+                              n_buys=sum(x['buys'] for x in per), n_sells=sum(x['sells'] for x in per),
+                              bought=round(p['bought']), sold=round(p['sold']), held=held,
+                              mc_now=round(p['mc_now']) if p.get('mc_now') else None,
+                              wallets=[dict(w=x['w'], first=x['first'], first_mc=x['first_mc'], first_usd=round(x['first_usd'] or 0),
+                                            buys=x['buys'], usd_in=round(x['usd_in']), sells=x['sells'], usd_out=round(x['usd_out']),
+                                            last=x['last']) for x in per[:12]]))
         teams.append(dict(id=gid, name=g.get('short') or g.get('name'), chain=g.get('chain'), star=g.get('star'),
                           why=g.get('star_why'), last_buy=B[0]['ts'] if B else None, buys=B[:25], holds=holds[:20],
-                          held=round(sum(h['usd'] for h in holds)), n_buys=len(B)))
+                          held=round(sum(h['usd'] for h in holds)), n_buys=len(B), team_size=size, coins=coins))
     teams.sort(key=lambda t: -(t['last_buy'] or 0))
     print(f'  watch: {len(teams)} top teams, {len(pos)} positions, {checked} balances checked')
     return dict(updated=NOW, teams=teams)
