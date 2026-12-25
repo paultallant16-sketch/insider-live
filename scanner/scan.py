@@ -464,22 +464,26 @@ def faded(info, ref_mc=None):
     return bool(hi and (not mc or mc < 0.4 * hi))
 
 
+REAL_SCAM = ('honeypot', 'creator can freeze', 'creator can mint', 'fake market cap', 'liquidity pulled',
+             'market cap far above liquidity')
+
+
+def real_scam(w):
+    """Dec 25 (user: "only real scam tokens"; "why would we miss small cap coins, most start off really small and
+    go on to millions"): the only token problems that make it a scam. Small market cap, low or unknown liquidity,
+    few holders, concentrated holders (every coin in its first minutes), a copycat name, dump-ring or flagged
+    wallets in it are warnings shown next to the coin, never a reason to hide or drop it. The live data had a
+    $6.5M SKYNET with $311K liquidity marked scam only because dump-ring wallets traded it."""
+    w = str(w or '')
+    if w == 'market cap far above liquidity':
+        return False                     # judge() re-checks this with the token's best liquidity (150x rule)
+    return w.startswith(REAL_SCAM)
+
+
 def scam_reasons(why):
-    """The real-scam part of tradable()'s reasons (the same hard blocks as fast.py's blockers()), without the
-    liquidity-now checks: honeypot, mint / freeze authority, dump ring or insiders dumping, copycat of a bigger
-    token, extreme holder concentration."""
-    out = []
-    for w in why or []:
-        if w in LIQ_WHY or w.startswith('copycat: name used by'):
-            continue
-        m = re.match(r'top 10 wallets hold (\d+)%', w)
-        if m and int(m.group(1)) <= 90:
-            continue
-        m = re.match(r'only (\d+) holders', w)
-        if m and int(m.group(1)) >= 50:
-            continue
-        out.append(w)
-    return out
+    """The real-scam part of tradable()'s reasons (the same hard blocks as fast.py's blockers()): honeypot, mint /
+    freeze authority. Fake market cap and instant rugs are added by judge()."""
+    return [w for w in why or [] if real_scam(w)]
 
 
 def disc_view(r, info):
@@ -645,7 +649,9 @@ def alert_level(why, sf, mc):
         notes.append(f'tiny market cap (under ${TINY_MC // 1000}K): very early or pre-bonding')
     if not sf:
         notes.append('holder / honeypot check not done yet')
-    return ('warning' if why else 'alert'), notes
+    hard = [w for w in why or [] if real_scam(w)]  # Dec 25: only real scams make an alert a warning
+    notes = [w for w in why or [] if w not in hard] + notes
+    return ('warning' if hard else 'alert'), notes
 
 
 def _kind(w):
@@ -706,9 +712,7 @@ def hot_quality(h, ok, alert_ids, gflag, warn_tok=None):
         warn.append('no proven team in it: only unproven or auto-found crews')
     if not ok:
         return 'scam', warn
-    if rings or bad:
-        return 'warning', warn
-    return ('proven' if proven else 'unproven'), warn
+    return ('proven' if proven else 'unproven'), warn  # Dec 25: rings / flagged teams are warnings on the card
 
 
 def _f(x):

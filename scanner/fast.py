@@ -76,21 +76,15 @@ def blockers(why, chain=''):
     9% of the time (Robinhood 8%, 186 alerts) against 50% for clean ones, so those are no longer pushed. Only a
     moderate holder concentration is still sent, with a warning. Everything else (dump ring active, insiders
     dumping, copycat name, honeypot / mint / freeze, fake market cap) blocks."""
+    # Dec 25 (user: "why would we miss small cap coins, most start off really small and go on to millions"): only a
+    # real scam stops the push (honeypot, mint / freeze authority, fake market cap). Low or unknown liquidity, tiny
+    # market cap, few or concentrated holders, copycat names, dump-ring or flagged wallets go out WITH the alert as
+    # warnings (lower priority), so early small caps are never dropped. The 13-15 Dec data (liquidity under $10K
+    # doubled 9% of the time against 50% for clean coins) is why they are marked risky instead of sent as clean.
     hard = []
     for w in why:
-        if w.startswith('flagged team buying') or w.startswith('tiny market cap'):
-            continue                       # warnings, sent with the alert
-        if w.startswith('copycat: name used by'):
-            continue                       # serial name only (no earlier one ran big): a warning, not a block
-        if w == 'liquidity unknown' and chain == 'Robinhood':
-            continue                       # audit 15 Dec: on Robinhood 41% of these reached 2x, 5% died
-        m = re.match(r'top 10 wallets hold (\d+)%', w)
-        if m and int(m.group(1)) <= 90:
-            continue
-        m = re.match(r'only (\d+) holders', w)
-        if m and int(m.group(1)) >= 50:
-            continue
-        hard.append(w)
+        if S.real_scam(w) or (w == 'market cap far above liquidity' and chain != 'Robinhood'):
+            hard.append(w)
     return hard
 MAX_LATE = 900                           # a buy found more than 15 min late is not worth a "fast" alert
 EVM_FAST = ('Robinhood', 'BSC', 'Base', 'Ethereum')
@@ -1604,7 +1598,7 @@ class Pipeline:
         if hard:
             log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy NOT alerted: {"; ".join(hard)}')
             return
-        self.alert(chain, ca, info or {}, sym, total, allm, teams, True, why, [], created)
+        self.alert(chain, ca, info or {}, sym, total, allm, teams, not why, why, [], created)   # warnings: priority 3
 
     def late_check(self, *a):
         try:
@@ -1633,7 +1627,18 @@ class Pipeline:
             except Exception as e:
                 QUIET('latecheck', 'late check', type(e).__name__, str(e)[:80])
         if not info or not sf:
-            log(f'{chain} {sym} ({ca[:10]}..): checks never came back in {LATE_WAIT:.0f}s, not alerted')
+            # Dec 25: a brand-new small cap is often not indexed for minutes, and these were dropped. A proven team
+            # bought it, so it goes out now, marked unchecked (priority 3); the honeypot check keeps running after.
+            miss = [x for x, v in (('token info', info), ('holder / honeypot check', sf)) if not v]
+            log(f'{chain} {sym} ({ca[:10]}..): checks not back in {LATE_WAIT:.0f}s ({", ".join(miss)}), alerting unchecked')
+            if sf and sf.get('honeypot') is True:
+                return
+            why = (S.tradable(info, sf, key=k)[1] if info else [])
+            if blockers(why, chain):
+                log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy NOT alerted: {"; ".join(blockers(why, chain))}')
+                return
+            self.alert(chain, ca, info or {}, sym, total, allm, teams, False, why, miss,
+                       (info or {}).get('created'), note=' Brand-new token: data not indexed yet.')
             return
         info = self.token_info(chain, ca, max_age=30) or info   # decide on fresh liquidity, not the first look
         sym = info.get('sym') or sym
@@ -1646,7 +1651,7 @@ class Pipeline:
         if hard:
             log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy NOT alerted after checks: {"; ".join(hard)}')
             return
-        self.alert(chain, ca, info, sym, total, allm, teams, True, why, [], info.get('created'),
+        self.alert(chain, ca, info, sym, total, allm, teams, not why, why, [], info.get('created'),
                    note=f' Held {time.time() - t0:.0f}s until the safety checks passed.')
 
     def followup(self, chain, ca, sym, f_info, f_safe):
