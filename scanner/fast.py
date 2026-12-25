@@ -65,11 +65,11 @@ STATS_EVERY = float(_env('FAST_STATS_EVERY', '600'))
 RELOAD_EVERY = float(_env('FAST_RELOAD_EVERY', '1800'))
 WOKE_DAYS = float(_env('FAST_WOKE_DAYS', str(getattr(S, 'WOKE_DAYS', 30))))
 GIT_PULL = _env('FAST_GIT_PULL', '1') == '1'
-MAX_AGE = 7 * 86400                      # pre-pump teams buy tokens up to days old; older than a week is not "new"
+MAX_AGE = float(_env('FAST_MAX_AGE_H', '72')) * 3600   # Dec 25 (user): no pushes for old tokens: only coins under 3 days old
 PER_HOUR = 30                            # never more than this many fast alerts an hour
 CLEAN_RESERVE = 8                        # of those, kept for clean / winning-crew alerts (warnings get the rest)
 RECHECK_S = 600                          # an unchecked alert is re-checked this long for a real scam
-COOLDOWN = 3 * 3600                      # one alert per token per 3 hours
+COOLDOWN = 7 * 86400                     # Dec 25 (user): first buy only: one alert per token per week, even across restarts
 LATE_WAIT = float(_env('FAST_LATE_WAIT', '120'))   # checks not back in CHECK_TIMEOUT: keep checking this long, then drop
 
 
@@ -1339,7 +1339,45 @@ class Agg:
         self.closed = False
 
 
+def sent_from_ntfy(hours=12):
+    """(chain, ca) -> time for every alert already on the ntfy topic (ntfy keeps 12 h), so a restarted watcher never
+    pushes the same coin twice: the user wants the FIRST buy only."""
+    out = {}
+    if not TOPIC or DRY_RUN:
+        return out
+    inv = {v: k for k, v in S.GMGN_NET.items()}
+    try:
+        req = urllib.request.Request(f'https://ntfy.sh/{TOPIC}/json?poll=1&since={int(hours)}h', headers={'User-Agent': S.UA})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            for line in r.read().decode('utf-8', 'replace').splitlines():
+                try:
+                    m = json.loads(line)
+                    parts = str(m.get('click') or '').split('/')
+                    if m.get('event') != 'message' or len(parts) < 6 or parts[4] != 'token':
+                        continue
+                    chain = inv.get(parts[3], parts[3])
+                    ca = parts[5] if chain == 'Solana' else parts[5].lower()
+                    out[(chain, ca)] = max(out.get((chain, ca), 0), float(m.get('time') or 0))
+                except Exception:
+                    continue
+    except Exception as e:
+        log('ntfy history not loaded', type(e).__name__)
+    log(f'first-buy-only: {len(out)} coins already alerted in the last {hours}h will not be pushed again')
+    return out
+
+
 class Pipeline:
+    def gold_of(self, gids):
+        return {g for g in gids or () if (self.targets.gmap.get(g) or {}).get('star') in ('win', 'win-watch', 'pick')}
+
+    def new_gold(self, k, gids):
+        """Dec 25 (user): one push per coin (its first team buy), except that a gold crew or copy pick buying a coin for
+        the first time is always pushed, even if a lesser team was alerted on that coin earlier."""
+        sg = getattr(self, 'sent_gold', {})
+        if k not in sg:
+            return False                     # alerted before this run started (ntfy history): never again
+        return bool(self.gold_of(gids) - sg[k])
+
     def __init__(self, targets):
         self.targets = targets
         self.io = ThreadPoolExecutor(max_workers=24, thread_name_prefix='io')
@@ -1349,6 +1387,8 @@ class Pipeline:
         self.recent = {}               # (chain, ca) -> [(time, move, usd)] valued buys under the minimum
         self.done = LRU(50_000)
         self.sent = {}                 # (chain, ca) -> time of last alert
+        self.sent.update(sent_from_ntfy())   # alerts already pushed before this run started (restarts)
+        self.sent_gold = {}            # (chain, ca) -> gold crews / picks already named in an alert for it
         self.sent_times = []
         self.alock = threading.Lock()
         self.klocks = collections.defaultdict(threading.Lock)
@@ -1388,8 +1428,8 @@ class Pipeline:
         if late > MAX_LATE:
             return
         k = (chain, m['ca'])
-        if time.time() - self.sent.get(k, 0) < COOLDOWN:
-            return
+        if time.time() - self.sent.get(k, 0) < COOLDOWN and not self.new_gold(k, gids):
+            return                                       # first buy only (a gold crew's own first buy still goes out)
         m['gids'] = gids
         with self.lock:
             a = self.aggs.get(k)
@@ -1707,7 +1747,7 @@ class Pipeline:
     def alert(self, chain, ca, info, sym, total, moves, teams, ok, why, pending, created, note=''):
         now = time.time()
         with self.alock:
-            if now - self.sent.get((chain, ca), 0) < COOLDOWN:
+            if now - self.sent.get((chain, ca), 0) < COOLDOWN and not self.new_gold((chain, ca), teams):
                 return False                             # alerted meanwhile (cooldown re-checked under the lock)
             self.sent_times = [t for t in self.sent_times if now - t < 3600]
             # audit 26: warnings and unchecked alerts now go out too; they may use PER_HOUR - CLEAN_RESERVE slots,
@@ -1773,6 +1813,9 @@ class Pipeline:
             return False
         sent_at = time.time()
         self.sent[(chain, ca)] = sent_at
+        if not hasattr(self, 'sent_gold'):
+            self.sent_gold = {}
+        self.sent_gold.setdefault((chain, ca), set()).update(self.gold_of(teams))
         STATS.alert(chain, first_ts, first_seen, sent_at)
         log(f'LATENCY alert {sym} ({chain}): block {time.strftime("%H:%M:%S", time.gmtime(first_ts))} UTC -> '
             f'seen +{first_seen - first_ts:.1f}s -> sent +{sent_at - first_ts:.1f}s '

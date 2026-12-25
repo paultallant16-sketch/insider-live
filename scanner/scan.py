@@ -1749,13 +1749,40 @@ def label_groups(groups):
 GMGN_NET = {'Solana': 'sol', 'Robinhood': 'robinhood', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'eth'}
 
 
+def _ntfy_seen(topic, hours=12):
+    """Coins already pushed on the topic in the last 12 h (by the fast watcher or an earlier pass)."""
+    seen = set()
+    try:
+        req = urllib.request.Request(f'https://ntfy.sh/{topic}/json?poll=1&since={hours}h', headers={'User-Agent': UA})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            for line in r.read().decode('utf-8', 'replace').splitlines():
+                try:
+                    parts = str(json.loads(line).get('click') or '').split('/')
+                    if len(parts) >= 6 and parts[4] == 'token':
+                        seen.add(parts[5].lower())
+                except Exception:
+                    continue
+    except Exception as e:
+        ERRORS.append(f'ntfy history: {type(e).__name__}')
+    return seen
+
+
 def notify(rows, gmap):
     topic = os.environ.get('NTFY_TOPIC', 'insider-live-49ab55a62a52').strip()
+    seen = None
     for r in rows:
         if r.get('notified') or not topic:
             continue
         if NOW - r['first_signal'] > 1800:
             r['notified'] = True             # too old to be useful on a phone
+            continue
+        if (r.get('age_at_signal_h') or 0) > 72:
+            r['notified'] = True             # Dec 25 (user): fresh launches only, no pushes for coins over 3 days old
+            continue
+        if seen is None:
+            seen = _ntfy_seen(topic)
+        if str(r['ca']).lower() in seen:
+            r['notified'] = True             # Dec 25 (user): first buy only: this coin was already pushed
             continue
         names = ', '.join(gmap[g].get('nick', g) + (' *' if gmap[g].get('legit') else '') for g in r['teams'][:3] if g in gmap)
         age = r.get('age_at_signal_h') or 0
