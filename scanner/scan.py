@@ -1896,7 +1896,7 @@ def load_stars():
                 q = line.rstrip('\n').split('|')
                 if len(q) >= 3 and q[0].strip() and not q[0].startswith('#'):
                     out[q[0].strip()] = (q[1].strip() or 'win', '|'.join(q[2:]).strip())
-                    if out[q[0].strip()][0] in ('win', 'win-watch'):
+                    if out[q[0].strip()][0] in ('win', 'win-watch', 'pick'):
                         STARS_WIN.add(q[0].strip())
     except FileNotFoundError:
         pass
@@ -1905,7 +1905,7 @@ def load_stars():
     return out
 
 
-STARS_WIN = set()        # hand-verified winning crews (stars.txt badge win / win-watch), filled by load_stars()
+STARS_WIN = set()        # hand-verified winning crews (stars.txt badge win / win-watch / pick), filled by load_stars()
 MONEY_MIN = 250_000     # 'money' badge: proven grade + at least this much realized research profit, never flagged
 
 
@@ -1925,6 +1925,116 @@ def star_of(g, stars, lv=None):
         return 'money', (f"{g.get('grade')} record ({int(g.get('winners') or 0)} wins / {int(g.get('failed') or 0)} misses) "
                          f"and ${prof / 1e6:.1f}M realized profit in research")
     return None, None
+
+
+# ---------------------------------------------------------------- top-wallet watch (Dec 25)
+WATCH_BADGES = ('win', 'win-watch', 'pick')
+BAL_OF = '0x70a08231'
+
+
+def _evm_bal(rpc, w, ca):
+    r = rpc.call('eth_call', [{'to': ca, 'data': BAL_OF + w[2:].lower().rjust(64, '0')}, 'latest'], tries=2)
+    return int(r, 16) if isinstance(r, str) and r.startswith('0x') and len(r) > 2 else None
+
+
+def _sol_bal(rpc, w, ca):
+    r = rpc.call('getTokenAccountsByOwner', [w, {'mint': ca}, {'encoding': 'jsonParsed'}], tries=2)
+    tot = 0.0
+    for a in (r or {}).get('value') or []:
+        try:
+            tot += float(a['account']['data']['parsed']['info']['tokenAmount']['uiAmount'] or 0)
+        except Exception:
+            pass
+    return tot
+
+
+def watch_book(out_groups, moves, gwal, budget_s=45):
+    """docs/data/watch.json: for every gold crew and copy-trade pick, what it bought in the last 7 days (coin, $,
+    market cap at the buy) and what it still holds now (on-chain balance x DexScreener price, market cap now).
+    Holdings are checked only for coins the team bought in the last 7 days (that is where its money is)."""
+    t_end = time.time() + budget_s
+    top = {r['id']: r for r in out_groups if r.get('star') in WATCH_BADGES}
+    if not top:
+        return None
+    wteam = {}
+    for gid in top:
+        for w in gwal.get(gid) or ():
+            wteam.setdefault(w, set()).add(gid)
+    recent = NOW - 7 * 86400
+    pos = {}                                         # (gid, chain, ca) -> position
+    buys = {gid: [] for gid in top}
+    for m in moves:
+        if m['side'] not in ('buy', 'sell') or m['ts'] < recent:
+            continue
+        gs = [g for g in m['groups'] if g in top] or [g for g in wteam.get(m['wallet'], ()) if g in top]
+        for g in gs:
+            p = pos.setdefault((g, m['chain'], m['ca']), dict(chain=m['chain'], ca=m['ca'], sym=m['sym'], first=m['ts'],
+                                                              mc_buy=None, bought=0.0, sold=0.0, wallets=set(), last=0))
+            p['last'] = max(p['last'], m['ts'])
+            if m['side'] == 'buy':
+                p['bought'] += m.get('usd') or 0
+                p['wallets'].add(m['wallet'])
+                if m['ts'] <= p['first'] or p['mc_buy'] is None:
+                    p['first'], p['mc_buy'] = min(p['first'], m['ts']), m.get('mc') or p['mc_buy']
+                buys[g].append(dict(ts=m['ts'], chain=m['chain'], ca=m['ca'], sym=m['sym'], usd=round(m.get('usd') or 0),
+                                    mc=round(m.get('mc') or 0) or None, w=m['wallet']))
+            else:
+                p['sold'] += m.get('usd') or 0
+    # prices now
+    price = {}
+    for chain in set(p['chain'] for p in pos.values()):
+        cas = sorted({p['ca'] for p in pos.values() if p['chain'] == chain})
+        for i in range(0, len(cas), 30):
+            if time.time() > t_end:
+                break
+            try:
+                for row in ds_tokens(chain, cas[i:i + 30]):
+                    price[(chain, row['ca'])] = row
+            except Exception as e:
+                ERRORS.append(f'watch prices {chain}: {type(e).__name__}')
+    # balances: newest positions first, within the time budget
+    rpcs = {c: RPC(c, cfg['rpcs'], gap=0.05) for c, cfg in EVM.items()}
+    srpc = RPC('Solana', SOL_RPCS, gap=0.12)
+    dec = {}
+    checked = 0
+    for p in sorted(pos.values(), key=lambda p: -p['last']):
+        if time.time() > t_end:
+            break
+        pr = price.get((p['chain'], p['ca'])) or {}
+        if not pr.get('price'):
+            continue
+        amt = 0.0
+        try:
+            for w in p['wallets']:
+                if p['chain'] == 'Solana':
+                    amt += _sol_bal(srpc, w, p['ca']) or 0
+                elif p['chain'] in rpcs:
+                    rpc = rpcs[p['chain']]
+                    if (p['chain'], p['ca']) not in dec:
+                        r = rpc.call('eth_call', [{'to': p['ca'], 'data': '0x313ce567'}, 'latest'], tries=2)
+                        dec[(p['chain'], p['ca'])] = int(r, 16) if isinstance(r, str) and len(r) > 2 else 18
+                    b = _evm_bal(rpc, w, p['ca'])
+                    amt += (b or 0) / 10 ** dec[(p['chain'], p['ca'])]
+            p['held_usd'] = round(amt * pr['price'], 2)
+            checked += 1
+        except Exception as e:
+            p['held_err'] = type(e).__name__
+        p['mc_now'] = pr.get('mc')
+    teams = []
+    for gid, g in top.items():
+        P = [p for (k, c, a), p in pos.items() if k == gid]
+        holds = sorted([dict(chain=p['chain'], ca=p['ca'], sym=p['sym'], usd=p['held_usd'], bought=round(p['bought']),
+                             sold=round(p['sold']), mc_buy=round(p['mc_buy']) if p['mc_buy'] else None,
+                             mc_now=round(p['mc_now']) if p.get('mc_now') else None, first=p['first'], last=p['last'],
+                             wallets=len(p['wallets']))
+                        for p in P if (p.get('held_usd') or 0) >= 20], key=lambda h: -h['usd'])
+        B = sorted(buys[gid], key=lambda b: -b['ts'])
+        teams.append(dict(id=gid, name=g.get('short') or g.get('name'), chain=g.get('chain'), star=g.get('star'),
+                          why=g.get('star_why'), last_buy=B[0]['ts'] if B else None, buys=B[:25], holds=holds[:20],
+                          held=round(sum(h['usd'] for h in holds)), n_buys=len(B)))
+    teams.sort(key=lambda t: -(t['last_buy'] or 0))
+    print(f'  watch: {len(teams)} top teams, {len(pos)} positions, {checked} balances checked')
+    return dict(updated=NOW, teams=teams)
 
 
 def load_flags(groups, watch):
@@ -3021,6 +3131,13 @@ def main():
         lv = live_prev.get(r['id']) or {}
         r['star'], r['star_why'] = star_of(r, stars, lv)
         r['poor_live'] = live_poor(lv) or None
+    if left() > 120:
+        try:
+            wb = watch_book(out_groups, moves, gwal, budget_s=min(45, left() - 90))
+            if wb:
+                save(os.path.join(OUT, 'watch.json'), wb)
+        except Exception as e:
+            ERRORS.append(f'watch book: {type(e).__name__} {str(e)[:80]}')
     win = NOW - 6 * 3600
     buys = {}
     for m in moves:

@@ -1724,7 +1724,7 @@ class Pipeline:
             gg = self.targets.gmap.get(g, {})
             f = gg.get('peak') or {}
             fs = f" (after entry: 2x+ on {f['x2']:.0%} of {f['n']}, peak median {f['med']:+.0%})" if f.get('n') else ''
-            badge = {'win': '🏆 WINNING CREW ', 'win-watch': '🏆 ', 'money': '💰 PROFITABLE TEAM '}.get(gg.get('star'), '')
+            badge = {'win': '🏆 WINNING CREW ', 'win-watch': '🏆 ', 'pick': '🎯 COPY PICK ', 'money': '💰 PROFITABLE TEAM '}.get(gg.get('star'), '')
             names.append(f"{badge}{gg.get('nick') or gg.get('name') or g}{' *' if gg.get('legit') else ''}{fs}")
         wallets = {m['wallet'] for m in moves}
         mc, liq = info.get('mc') or 0, info.get('liq') or 0
@@ -1751,11 +1751,16 @@ class Pipeline:
                 f"of {sym} on {chain}. {mc_txt}{', ' + age_txt if age_txt else ''}. "
                 f"Seen {late}s after the buy.{note}{woke_txt}{pend_txt}{risk}")
         stars = {(self.targets.gmap.get(g) or {}).get('star') for g in teams}
-        star = 'win' if stars & {'win', 'win-watch'} else 'money' if 'money' in stars else None
-        title = ({'win': f"🏆 WINNING CREW BUY {sym} ({chain})", 'money': f"💰 PROFITABLE TEAM BUY {sym} ({chain})"}.get(star)
+        star = 'win' if stars & {'win', 'win-watch'} else 'pick' if 'pick' in stars else 'money' if 'money' in stars else None
+        title = ({'win': f"🏆 WINNING CREW BUY {sym} ({chain})", 'pick': f"🎯 COPY PICK BUY {sym} ({chain})",
+                  'money': f"💰 PROFITABLE TEAM BUY {sym} ({chain})"}.get(star)
                  or f"⚡ TEAM BUY {sym} ({chain})") + (' ⏰ WOKE UP' if woke else '')
-        if not self.send(title, body, ca, chain, priority=(5 if star == 'win' else 4) if ok and not pending else 3,
-                         tags=(['trophy'] if star == 'win' else ['moneybag'] if star == 'money' else ['zap'])
+        # Dec 25: gold crews and copy-trade picks are high alert: top priority when clean, and never below 4 with only
+        # soft warnings or checks still pending (real scams never get here: blockers() stops them earlier)
+        gold = star in ('win', 'pick')
+        prio = (5 if gold else 4) if ok and not pending else (4 if gold else 3)
+        if not self.send(title, body, ca, chain, priority=prio,
+                         tags=(['trophy'] if star == 'win' else ['dart'] if star == 'pick' else ['moneybag'] if star == 'money' else ['zap'])
                          + (['alarm_clock'] if woke else [])):
             with self.alock:
                 if now in self.sent_times:
