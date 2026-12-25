@@ -67,6 +67,8 @@ WOKE_DAYS = float(_env('FAST_WOKE_DAYS', str(getattr(S, 'WOKE_DAYS', 30))))
 GIT_PULL = _env('FAST_GIT_PULL', '1') == '1'
 MAX_AGE = 7 * 86400                      # pre-pump teams buy tokens up to days old; older than a week is not "new"
 PER_HOUR = 30                            # never more than this many fast alerts an hour
+CLEAN_RESERVE = 8                        # of those, kept for clean / winning-crew alerts (warnings get the rest)
+RECHECK_S = 600                          # an unchecked alert is re-checked this long for a real scam
 COOLDOWN = 3 * 3600                      # one alert per token per 3 hours
 LATE_WAIT = float(_env('FAST_LATE_WAIT', '120'))   # checks not back in CHECK_TIMEOUT: keep checking this long, then drop
 
@@ -1633,12 +1635,18 @@ class Pipeline:
             log(f'{chain} {sym} ({ca[:10]}..): checks not back in {LATE_WAIT:.0f}s ({", ".join(miss)}), alerting unchecked')
             if sf and sf.get('honeypot') is True:
                 return
+            if info and ((info.get('created') and time.time() - info['created'] > MAX_AGE)
+                         or str(info.get('sym') or '').upper() in S.BASE_SYMBOLS):
+                return                                   # audit 26: token info came back late: same age / base checks
             why = (S.tradable(info, sf, key=k)[1] if info else [])
-            if blockers(why, chain):
-                log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy NOT alerted: {"; ".join(blockers(why, chain))}')
+            hard = blockers(why, chain)
+            if hard:
+                log(f'{chain} {sym} ({ca[:10]}..): ${total:,.0f} team buy NOT alerted: {"; ".join(hard)}')
                 return
-            self.alert(chain, ca, info or {}, sym, total, allm, teams, False, why, miss,
-                       (info or {}).get('created'), note=' Brand-new token: data not indexed yet.')
+            if self.alert(chain, ca, info or {}, sym, total, allm, teams, False, why, miss,
+                          (info or {}).get('created'), note=' Brand-new token: data not indexed yet.'):
+                # audit 26: the comment promised "the honeypot check keeps running after", but nothing did
+                threading.Thread(target=self.recheck, args=(chain, ca, sym), daemon=True, name='recheck').start()
             return
         info = self.token_info(chain, ca, max_age=30) or info   # decide on fresh liquidity, not the first look
         sym = info.get('sym') or sym
@@ -1653,6 +1661,28 @@ class Pipeline:
             return
         self.alert(chain, ca, info, sym, total, allm, teams, not why, why, [], info.get('created'),
                    note=f' Held {time.time() - t0:.0f}s until the safety checks passed.')
+
+    def recheck(self, chain, ca, sym, every=30.0, until=RECHECK_S):
+        """An alert sent unchecked: keep checking the token for RECHECK_S and push one CHECK FAILED warning if it
+        turns out to be a real scam (honeypot, mint / freeze authority, fake market cap)."""
+        k, end = f'{chain}|{ca}', time.time() + until
+        while time.time() < end and not STOP.is_set():
+            STOP.wait(every)
+            try:
+                info = self.token_info(chain, ca, max_age=0)
+                sf = self.safety(chain, ca) if info else None
+            except Exception as e:
+                QUIET('recheck', 'recheck', type(e).__name__, str(e)[:80])
+                continue
+            if not info or not sf:
+                continue
+            bad = blockers(S.tradable(info, sf, key=k)[1], chain)
+            if bad:
+                self.send(f"⚠ CHECK FAILED {sym} ({chain})",
+                          f"The team-buy alert for {sym} went out before the token could be checked. Result: "
+                          f"{'; '.join(bad[:3])}. Do not buy.", ca, chain, priority=4, tags=['warning'])
+            log(f'recheck {sym} ({chain}): ' + ('; '.join(bad) if bad else 'no real scam found'))
+            return
 
     def followup(self, chain, ca, sym, f_info, f_safe):
         """A check that was still pending when the alert went out: warn if it turns out to be a honeypot."""
@@ -1680,7 +1710,10 @@ class Pipeline:
             if now - self.sent.get((chain, ca), 0) < COOLDOWN:
                 return False                             # alerted meanwhile (cooldown re-checked under the lock)
             self.sent_times = [t for t in self.sent_times if now - t < 3600]
-            if len(self.sent_times) >= PER_HOUR:
+            # audit 26: warnings and unchecked alerts now go out too; they may use PER_HOUR - CLEAN_RESERVE slots,
+            # so a burst of risky small caps can never use up the hour before a clean or winning-crew buy
+            cap = PER_HOUR if (ok and not pending) else PER_HOUR - CLEAN_RESERVE
+            if len(self.sent_times) >= cap:
                 log('hourly cap reached, skipping', sym)
                 return False
             self.sent_times.append(now)                  # reserve the slot; given back if the post fails

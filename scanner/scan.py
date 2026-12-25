@@ -410,6 +410,15 @@ def tradable(info, sf, strict=True, key=None):
         why.append('liquidity under $10K')
     elif mc and mc > 100 * liq:
         why.append('market cap far above liquidity')
+    vol, ch = info.get('vol24'), str(key or '').split('|', 1)[0]
+    if liq and mc and mc >= FAKE_NOLIQ_MC and mc > FAKE_MC_X * liq \
+            and (vol is None or vol * FAKE_THIN_VOL < mc or (liq >= 10_000 and ch not in LIQ_ZERO_UNKNOWN)):
+        # audit 26: a $100K+ market cap on 150x+ its liquidity and little trading is printed, also when liquidity
+        # is under $10K (BSC SKYAI copies: a $2.9B market cap on $0.00006 of liquidity and $160K of volume went out
+        # as a mere "liquidity under $10K" warning). Small caps under $100K are never called fake by this ratio
+        # (most coins start that small), nor are coins that really trade when liquidity is under $10K or on Robinhood
+        # (GT shows live Robinhood pools at $0-5 of liquidity with 25%+ of their market cap traded a day).
+        why.append(f'fake market cap: {mc / liq:.0f}x its liquidity')
     if key and RISK_TOK.get(key):              # .get: the fast watcher rebuilds RISK_TOK from another thread
         why.extend(RISK_TOK.get(key) or [])
     if key and '|' in key:
@@ -439,6 +448,7 @@ def tradable(info, sf, strict=True, key=None):
 LIQ_WHY = ('liquidity unknown', 'liquidity under $10K', 'market cap far above liquidity')
 FAKE_MC_X = 150        # market cap over 150x the best liquidity we ever saw: a fake market cap
 RUG_WHY = 'liquidity pulled within an hour of launch (instant rug)'
+FAKE_THIN_VOL = 20       # ... and under 1/20 of the market cap traded a day: thin enough to be printed
 FAKE_NOLIQ_MC = 100_000  # liquidity unknown / $0: a market cap this big ...
 FAKE_VOL_X = 1000        # ... over 1000x its 24 h volume is a fake market cap (live Robinhood pools: under 100x)
 
@@ -503,10 +513,8 @@ def judge(info, sf, key=None, strict=True, ref_mc=None):
     for the page. fate: 'died' when it pumped and faded (not a scam), else None."""
     liq, mc = liq_best(info)
     ok, why = tradable(dict(info, liq=liq, mc=mc), sf, strict=strict, key=key)
-    bad = scam_reasons(why)
-    if liq and mc and mc > FAKE_MC_X * liq:
-        bad.append(f'fake market cap: {mc / liq:.0f}x its liquidity')
-    elif not liq and (mc or 0) >= FAKE_NOLIQ_MC and info.get('vol24') is not None \
+    bad = scam_reasons(why)           # tradable() adds the 150x fake-market-cap rule ($100K+ market caps only)
+    if not liq and (mc or 0) >= FAKE_NOLIQ_MC and info.get('vol24') is not None \
             and mc > FAKE_VOL_X * info['vol24'] and mc >= 0.4 * (info.get('peak') or 0) \
             and info.get('created') and NOW - info['created'] > 3600:
         # no liquidity ever seen (unknown or $0) and next to no trading for a market cap this size: a printed
