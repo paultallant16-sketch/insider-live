@@ -1966,6 +1966,8 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
     for m in moves:
         if m['side'] not in ('buy', 'sell') or m['ts'] < recent:
             continue
+        if (m.get('mc') or 0) and (m.get('usd') or 0) > 0.2 * m['mc']:
+            continue                                 # a 'buy' worth over 20% of the market cap: mispriced, not a real buy
         gs = [g for g in m['groups'] if g in top] or [g for g in wteam.get(m['wallet'], ()) if g in top]
         for g in gs:
             p = pos.setdefault((g, m['chain'], m['ca']), dict(chain=m['chain'], ca=m['ca'], sym=m['sym'], first=m['ts'],
@@ -2027,7 +2029,8 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
                              sold=round(p['sold']), mc_buy=round(p['mc_buy']) if p['mc_buy'] else None,
                              mc_now=round(p['mc_now']) if p.get('mc_now') else None, first=p['first'], last=p['last'],
                              wallets=len(p['wallets']))
-                        for p in P if (p.get('held_usd') or 0) >= 20], key=lambda h: -h['usd'])
+                        for p in P if (p.get('held_usd') or 0) >= 20 and p.get('mc_now')
+                        and p['held_usd'] <= 0.3 * p['mc_now']], key=lambda h: -h['usd'])   # no market cap / held > 30% of it: price unknown
         B = sorted(buys[gid], key=lambda b: -b['ts'])
         teams.append(dict(id=gid, name=g.get('short') or g.get('name'), chain=g.get('chain'), star=g.get('star'),
                           why=g.get('star_why'), last_buy=B[0]['ts'] if B else None, buys=B[:25], holds=holds[:20],
