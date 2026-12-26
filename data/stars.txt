@@ -6,7 +6,7 @@
 # Teams with an Elite / Strong record and $250K+ realized profit get the 💰 badge automatically (scan.py star_of).
 XC:E-C07|win|Ethereum launch crew, 3 of 3 coins past $500K: FLOKIMAS $19.9M, SANTAPEPE $9.6M, SKYNET $2.3M
 XC:E-C08|win|Ethereum launch crew, 6 coins past $500K (5 misses): TAC $24.5M, MPEPE $22M, Pepemas $15.1M, LAURA $14.1M, PEPEMAS $10M, BROK $2.1M
-XC:E-C12|win|Ethereum launch network (the FLOKIMAS team, 728 wallets incl. deployers and burners): 5 of 8 launches past $500K: FLOKIMAS $24.1M, Cheese $16.6M, FLOKIMAS (24 Dec) $7M+, FLOKIMAS #2 $1.4M
+XC:E-C12|win|Ethereum LAUNCH OPERATOR network (FLOKIMAS, Cheese): its own wallets buy within minutes of launch, then sell to later buyers. Only worth it on a 🆕 fresh-launch push (get in at launch, take profit fast); their later buys are top-ups, not entries. FLOKIMAS: in at $61K-$113K, took out $747K.
 XC:E-C10|win-watch|Ethereum launch crew, 9 coins past $500K (16 misses): SP $27M, ULTIMATE $7.2M, DAUGHTER $7M, SP #2 $3.6M, PEI $2.8M, ELONMAS $1.6M and more. Shares wallets with a dev farm flagged for dumping, so no phone alerts
 XC:E-S01|win|Independent Ethereum trader: 39 coins in 3 weeks, 12 went past $500K and 28 did 5x+ after its buy (TAC $2K to $24.5M, Cheese $61K to $16.6M, DAUGHTER $20K to $7M)
 XC:E-S02|win|Ethereum launch sniper buying at $1-2K: FLOKIMAS to $24M (sold about $14.9M), TAC to $24.5M, SANTAPEPE to $9.6M; 4 of 10 coins past $500K
@@ -53,3 +53,40 @@ A9:SOL-T012|win-watch|90-day verified team: early on 2 coins that ran 10x+ (PARA
 A9:BSC-0xcc29|win-watch|90-day verified trader: 6 winning coins, early on 1 10x runners (善绵绵 $870K to $6.5M, Soyjak $58K to $0.4M, 建 $99K to $0.5M); $22,172 profit
 A9:SOL-6WveoG|pick|90-day verified trader: 5 winning coins, early on 0 10x runners (SWORDCAT $628K to $5.6M, QUBIT $149K to $0.7M, ヤギ $316K to $0.7M); $67,268 profit
 A9:SOL-B9kJYd|win-watch|90-day verified trader: 4 winning coins, early on 0 10x runners (CYBERAXE $122K to $0.9M, XD $187K to $0.6M, HOGE $362K to $0.9M); $21,397 profit
+F26:SOL-FRT8Yu|pick|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 4 legit fresh runners, $28,243 profit on them, +$57,152 realized in 30d, active 0.2h ago.
+F26:SOL-F1DfCG|pick|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $13,218 profit on them, +$11,702 realized in 30d, active 16.9h ago.
+F26:SOL-4Ayv8z|pick|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $9,704 profit on them, +$10,246 realized in 30d, active 1.0h ago.
+F26:SOL-CBeYGr|pick|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $5,551 profit on them, +$6,619 realized in 30d, active 12.4h ago.
+F26:SOL-EjtQrP|pick|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $5,228 profit on them, +$3,921 realized in 30d, active 1.7h ago.
+F26:SOL-pwZpq9|pick|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $3,745 profit on them, +$20,232 realized in 30d, active 0.4h ago.
+F26:SOL-2s7dFS|pick|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $2,886 profit on them, +$2,014 realized in 30d, active 16.1h ago.
+F26:SOL-HeM8Ve|pick|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $2,886 profit on them, +$3,021 realized in 30d, active 0.5h ago.
+F26:SOL-hXAdvb|win-watch|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $2,072 profit on them, +$19 realized in 30d, active 0.4h ago.
+F26:SOL-5FUAE1|pick|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $1,808 profit on them, +$13,358 realized in 30d, active 0.7h ago.
+F26:SOL-BTCa4Y|win-watch|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $1,657 profit on them, +$368 realized in 30d, active 1.1h ago.
+F26:SOL-EwVVt1|win-watch|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $1,349 profit on them, +$279 realized in 30d, active 24.3h ago.
+F26:SOL-5j7ggL|win-watch|Early (within 60 min, entry MC <=100K or <=1/5 peak) on 2 legit fresh runners, $1,176 profit on them, +$500 realized in 30d, active 5.2h ago.
+F26:SOL-AH75Bn|win-watch|Exception to the negative-30d rule: 3 early wins worth $16,417, 30d realized only -26 USD (break-even) and 7d realized +$11,755.
+F26:SOL-7dbdCX|win-watch|1 early win(s), $20,875 profit on them; one strong early win only.
+F26:BASE-4209c6|pick|Early on 3 legit fresh launches: FUKU (Ethereum, 7 min, entry $10,995, P/L $2,073), PEPE++ (Ethereum, 17 min, entry $31,345, P/L $1,860), GOOSE (Base, 17 min, entry $78,075, P/L $456); 30d realized $5,721.
+F26:ETH-4209c6|pick|Early on 3 legit fresh launches: FUKU (Ethereum, 7 min, entry $10,995, P/L $2,073), PEPE++ (Ethereum, 17 min, entry $31,345, P/L $1,860), GOOSE (Base, 17 min, entry $78,075, P/L $456); 30d realized $5,721.
+F26:BASE-3fc7a8|pick|Early on 3 legit fresh launches: PARICHKA (Robinhood, 42 min, entry $97,715, P/L $907), SHAREHOLDER (Robinhood, 11 min, entry $57,302, P/L $847), GOOSE (Base, 16 min, entry $55,971, P/L $1,269); 30d realized $4,240.
+F26:RH-3fc7a8|pick|Early on 3 legit fresh launches: PARICHKA (Robinhood, 42 min, entry $97,715, P/L $907), SHAREHOLDER (Robinhood, 11 min, entry $57,302, P/L $847), GOOSE (Base, 16 min, entry $55,971, P/L $1,269); 30d realized $4,240.
+F26:BSC-61bb17|pick|Early on 2 legit fresh launches: 女兒 (BSC, 26 min, entry $113,977, P/L $4,915), 责任 (BSC, 34 min, entry $146,933, P/L $5,528); 30d realized $667.
+F26:BASE-30844b|pick|Early on 2 legit fresh launches: PEPE++ (Ethereum, 16 min, entry $25,317, P/L $3,567), GOOSE (Base, 16 min, entry $94,930, P/L $1,550); 30d realized $6,142.
+F26:ETH-30844b|pick|Early on 2 legit fresh launches: PEPE++ (Ethereum, 16 min, entry $25,317, P/L $3,567), GOOSE (Base, 16 min, entry $94,930, P/L $1,550); 30d realized $6,142.
+F26:ETH-c753b0|pick|Early on 2 legit fresh launches: PEPE++ (Ethereum, 13 min, entry $5,549, P/L $3,712), SHAREHOLDER (Robinhood, 0 min, entry $18,764, P/L $912); 30d realized $3,675.
+F26:RH-c753b0|pick|Early on 2 legit fresh launches: PEPE++ (Ethereum, 13 min, entry $5,549, P/L $3,712), SHAREHOLDER (Robinhood, 0 min, entry $18,764, P/L $912); 30d realized $3,675.
+F26:BSC-0732bb|pick|Early on 2 legit fresh launches: 花兒 (BSC, 2 min, entry $36,296, P/L $1,104), SHAREHOLDER (Robinhood, 5 min, entry $102,129, P/L $1,949); 30d realized n/a (judged on trades).
+F26:RH-0732bb|pick|Early on 2 legit fresh launches: 花兒 (BSC, 2 min, entry $36,296, P/L $1,104), SHAREHOLDER (Robinhood, 5 min, entry $102,129, P/L $1,949); 30d realized n/a (judged on trades).
+F26:ETH-4959e5|pick|Early on 2 legit fresh launches: PEPE++ (Ethereum, 14 min, entry $11,371, P/L $1,880), SHAREHOLDER (Robinhood, 2 min, entry $19,316, P/L $870); 30d realized $2,972.
+F26:RH-4959e5|pick|Early on 2 legit fresh launches: PEPE++ (Ethereum, 14 min, entry $11,371, P/L $1,880), SHAREHOLDER (Robinhood, 2 min, entry $19,316, P/L $870); 30d realized $2,972.
+F26:BSC-a08457|pick|Early on 2 legit fresh launches: 女兒 (BSC, 23 min, entry $28,351, P/L $1,632), 花兒 (BSC, 9 min, entry $12,519, P/L $1,016); 30d realized $0.
+F26:RH-da3720|pick|Early on 2 legit fresh launches: MCAT (Robinhood, 6 min, entry $30,244, P/L $1,293), CATRO (Robinhood, 7 min, entry $37,320, P/L $776); 30d realized n/a (judged on trades).
+F26:BASE-d2e9d4|pick|Early on 2 legit fresh launches: SHAREHOLDER (Robinhood, 15 min, entry $78,317, P/L $587), GOOSE (Base, 15 min, entry $36,564, P/L $1,249); 30d realized $501.
+F26:RH-d2e9d4|pick|Early on 2 legit fresh launches: SHAREHOLDER (Robinhood, 15 min, entry $78,317, P/L $587), GOOSE (Base, 15 min, entry $36,564, P/L $1,249); 30d realized $501.
+F26:ETH-d84b35|win-watch|Early on 2 legit fresh launches: PEPE++ (Ethereum, 17 min, entry $31,131, P/L $955), PARICHKA (Robinhood, 0 min, entry $57,777, P/L $477); 30d realized $1,227.
+F26:RH-d84b35|win-watch|Early on 2 legit fresh launches: PEPE++ (Ethereum, 17 min, entry $31,131, P/L $955), PARICHKA (Robinhood, 0 min, entry $57,777, P/L $477); 30d realized $1,227.
+F26:BSC-0602d5|win-watch|Early on 2 legit fresh launches: 领头羊 (BSC, 24 min, entry $225,713, P/L $726), space (BSC, 13 min, entry $88,851, P/L $85); 30d realized $161.
+F26:BASE-T1|win-watch|Trio that bought GOOSE on Base within 44 s and SHAREHOLDER on Robinhood within 5 s, both about 14-15 min after launch; one wallet funds another. Watch only (2 of 3 have negative 30d).
+F26:RH-T1|win-watch|Trio that bought GOOSE on Base within 44 s and SHAREHOLDER on Robinhood within 5 s, both about 14-15 min after launch; one wallet funds another. Watch only (2 of 3 have negative 30d).

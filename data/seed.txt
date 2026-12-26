@@ -581,3 +581,40 @@ A9:SOL-T012|Solana|team|B|90-day verified Solana team: early on 2 coins that ran
 A9:BSC-0xcc29|BSC|solo|B|90-day verified BSC trader: early on 1 coins that ran 10x+, 6 winning coins|0|0|22172|1798171000|0xcc291dcd83bd9f2600cca4d65ae3b724eaf4f5a9:s|0
 A9:SOL-6WveoG|Solana|solo|B|90-day verified Solana trader: early on 0 coins that ran 10x+, 5 winning coins|0|0|67268|1798171000|6WveoGoZzH5Ntv6fSABrrD2VEeKUB3Lddsk1Cn2rgpCQ:s|1
 A9:SOL-B9kJYd|Solana|solo|B|90-day verified Solana trader: early on 0 coins that ran 10x+, 4 winning coins|0|0|21397|1798171000|B9kJYdzb4gB9AC3aFChReDhJ2D5YDCaR4UrEoen2NcyC:s|0
+F26:SOL-FRT8Yu|Solana|solo|A|Fresh-launch early trader (26 Dec sweep): early on 4 legit fresh runners|4|0|28243|1798250000|FRT8YuLJ9q8PPX2o4RUiJ9hWL427hNmMJ2M6JdgGgzwK:s|1
+F26:SOL-F1DfCG|Solana|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|13218|1798250000|F1DfCGA3Hfx2CDn98o7zYHTJMfVjqbn5sARyUpQ3fz4Q:s|1
+F26:SOL-4Ayv8z|Solana|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|9704|1798250000|4Ayv8zi5dkhoQmet3UDxGKZUpLFLQ9Y4JsaLs46H4yHW:s|1
+F26:SOL-CBeYGr|Solana|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|5551|1798250000|CBeYGrtJgmFqXfT1gDxFnd8dpozNoQNVzfCjqwWrFFuw:s|1
+F26:SOL-EjtQrP|Solana|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|5228|1798250000|EjtQrPTbcMevStBkpnjsH23NfUCMhGHusTYsHuGVQZp2:s|1
+F26:SOL-pwZpq9|Solana|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|3745|1798250000|pwZpq97vcUqG5r79PMYJ2rPdJeVfuqdTaxmNvj5KYMR:s|1
+F26:SOL-2s7dFS|Solana|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|2886|1798250000|2s7dFSaE8djcpXehEpCmqe9kF7KRHnFTWveiZjx8P4kd:s|1
+F26:SOL-HeM8Ve|Solana|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|2886|1798250000|HeM8VeCrGRa264ifvm8ZPGDjmjRE7PdiyPs8LzkKMTyq:s|1
+F26:SOL-hXAdvb|Solana|solo|B|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|2072|1798250000|hXAdvbJHR371xvkhAWr8AvZWSfWrDQVW8iZChfFAEyM:s|0
+F26:SOL-5FUAE1|Solana|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|1808|1798250000|5FUAE1qfzkuTdS81uxxUxfmCUp2UGfvw351K33TFQY2b:s|1
+F26:SOL-BTCa4Y|Solana|solo|B|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|1657|1798250000|BTCa4YeaVhLuFdSqXy69kijoUqacVfZZBhx7PgcwF6T9:s|0
+F26:SOL-EwVVt1|Solana|solo|B|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|1349|1798250000|EwVVt1UsbR3bkodV73zY8xpZmXrTomMPTCn6yBVEiYcR:s|0
+F26:SOL-5j7ggL|Solana|solo|B|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|1176|1798250000|5j7ggLXf7Ncu6KoUhytPJCajpVvP99Fb8KRi5smwdEJJ:s|0
+F26:SOL-AH75Bn|Solana|solo|B|Fresh-launch early trader (26 Dec sweep): early on 3 legit fresh runners|3|0|16417|1798250000|AH75Bn6QHSt5K2Ad4p1otns3JTwpSJWZTwiwKWNhmnKx:s|0
+F26:SOL-7dbdCX|Solana|solo|B|Fresh-launch early trader (26 Dec sweep): early on 1 legit fresh runner|1|0|20875|1798250000|7dbdCXajsmki1h78XmLrXjyfKi3qjE1EQgJiLu2sTwT:s|0
+F26:BASE-4209c6|Base|solo|A|Fresh-launch early trader (26 Dec sweep): early on 3 legit fresh runners|3|0|4389|1798250000|0x4209c625915000a1c52aeac6f7bf31c4e67ffb56:s|1
+F26:ETH-4209c6|Ethereum|solo|A|Fresh-launch early trader (26 Dec sweep): early on 3 legit fresh runners|3|0|4389|1798250000|0x4209c625915000a1c52aeac6f7bf31c4e67ffb56:s|1
+F26:BASE-3fc7a8|Base|solo|A|Fresh-launch early trader (26 Dec sweep): early on 3 legit fresh runners|3|0|3023|1798250000|0x3fc7a824e41b7f6ffb58b003110bece844ce19e0:s|1
+F26:RH-3fc7a8|Robinhood|solo|A|Fresh-launch early trader (26 Dec sweep): early on 3 legit fresh runners|3|0|3023|1798250000|0x3fc7a824e41b7f6ffb58b003110bece844ce19e0:s|1
+F26:BSC-61bb17|BSC|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|10443|1798250000|0x61bb178cd0937787a49354776513626c60fbb42b:s|1
+F26:BASE-30844b|Base|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|5117|1798250000|0x30844b74bd21c2a071532977ee68fe6d7e9124c9:s|1
+F26:ETH-30844b|Ethereum|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|5117|1798250000|0x30844b74bd21c2a071532977ee68fe6d7e9124c9:s|1
+F26:ETH-c753b0|Ethereum|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|4624|1798250000|0xc753b0120249a07029c35e03a6ab97fa34d3a9bd:s|1
+F26:RH-c753b0|Robinhood|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|4624|1798250000|0xc753b0120249a07029c35e03a6ab97fa34d3a9bd:s|1
+F26:BSC-0732bb|BSC|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|3053|1798250000|0x0732bbe4f3c33ad7af97872d804bf210049b68aa:s|1
+F26:RH-0732bb|Robinhood|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|3053|1798250000|0x0732bbe4f3c33ad7af97872d804bf210049b68aa:s|1
+F26:ETH-4959e5|Ethereum|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|2750|1798250000|0x4959e556a1be6bba4c89deea1bb49140e5ca7d29:s|1
+F26:RH-4959e5|Robinhood|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|2750|1798250000|0x4959e556a1be6bba4c89deea1bb49140e5ca7d29:s|1
+F26:BSC-a08457|BSC|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|2648|1798250000|0xa08457af45205147d0a625b0b667856cb6aa9649:s|1
+F26:RH-da3720|Robinhood|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|2069|1798250000|0xda372010df326c68c14b84971d52bab8355350bb:s|1
+F26:BASE-d2e9d4|Base|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|1836|1798250000|0xd2e9d42f4e79e2c8e69b6d1398b118642621e5fb:s|1
+F26:RH-d2e9d4|Robinhood|solo|A|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|1836|1798250000|0xd2e9d42f4e79e2c8e69b6d1398b118642621e5fb:s|1
+F26:ETH-d84b35|Ethereum|solo|B|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|1432|1798250000|0xd84b3586e55df341549c3e7d1b1f7f0c5b2154b3:s|0
+F26:RH-d84b35|Robinhood|solo|B|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|1432|1798250000|0xd84b3586e55df341549c3e7d1b1f7f0c5b2154b3:s|0
+F26:BSC-0602d5|BSC|solo|B|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|811|1798250000|0x0602d5f0799e6cd09f77bfe2a0576eff4142cc2c:s|0
+F26:BASE-T1|Base|team|B|Fresh-launch trio FE-T1: bought GOOSE (Base) within 44s and SHAREHOLDER (Robinhood) within 5s, ~14 min after launch|2|0|0|1798250000|0x2e27296db73efa090c33823b0b637f031d1a1f97:m 0xd2e9d42f4e79e2c8e69b6d1398b118642621e5fb:m 0x476909429862312f6bf97c5e51c32c9224778015:m|0
+F26:RH-T1|Robinhood|team|B|Fresh-launch trio FE-T1: bought GOOSE (Base) within 44s and SHAREHOLDER (Robinhood) within 5s, ~14 min after launch|2|0|0|1798250000|0x2e27296db73efa090c33823b0b637f031d1a1f97:m 0xd2e9d42f4e79e2c8e69b6d1398b118642621e5fb:m 0x476909429862312f6bf97c5e51c32c9224778015:m|0
