@@ -2133,6 +2133,155 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
     return dict(updated=NOW, teams=teams)
 
 
+def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
+    """docs/data/fresh.json (Dec 26, user): every FRESH coin (launched in the last 48 hours) that our teams or
+    wallets bought: chain, who bought first, the market cap at that first buy, how long after launch, market cap and
+    peak now, and the x since. Also sends one 🚀 MOONING push per coin and level (3x, 10x, 30x) when a fresh coin a
+    proven team bought keeps running, so a runner is never missed. Prices are refreshed every pass."""
+    t_end = time.time() + budget_s
+    gmap = {g['id']: g for g in out_groups}
+
+    def usable(gid):
+        g = gmap.get(gid)
+        return bool(g) and not g.get('flag') and g.get('kind') not in ('ring', 'kol') \
+            and not gid.startswith(('RING:', 'KOL:'))
+    ff = st.setdefault('fresh_first', {})           # coin -> the first buy we saw: ts, wallet, usd, mc, group
+    for m in sorted(moves, key=lambda m: m['ts']):
+        if m['side'] != 'buy' or (m.get('mc') or 0) < 2000 or (m.get('usd') or 0) < 20 or (m.get('usd') or 0) > 0.2 * m['mc']:
+            continue
+        if SPAM_SYM.search(str(m.get('sym') or '')):
+            continue
+        gs = [g for g in m['groups'] if usable(g)]
+        if not gs:
+            continue
+        key = f"{m['chain']}|{m['ca']}"
+        if key not in ff or m['ts'] < ff[key]['ts']:
+            ff[key] = dict(ts=m['ts'], w=m['wallet'], usd=round(m.get('usd') or 0), mc=round(m['mc']), g=gs[0], sym=m['sym'])
+    for k in [k for k, v in ff.items() if NOW - v['ts'] > 3 * 86400]:
+        ff.pop(k)
+    lastmc = {}                                      # latest on-chain trade price by any watched wallet (fallback)
+    for m in moves:
+        if (m.get('mc') or 0) >= 2000 and m['side'] in ('buy', 'sell') and (m.get('usd') or 0) <= 0.2 * m['mc']:
+            k = f"{m['chain']}|{m['ca']}"
+            if k not in lastmc or m['ts'] > lastmc[k][0]:
+                lastmc[k] = (m['ts'], m['mc'])
+    coins = {}
+    for kk, row in pk.items():
+        e, ts, top, sym, out, last, chain = row
+        if NOW - ts > 48 * 3600 or not e or e < 2000:
+            continue                                 # entry MC under $2K: unrealistic / mispriced, never a basis for x
+        g, key = kk.split('|', 1)
+        if not usable(g) or SPAM_SYM.search(str(sym or '')):
+            continue
+        c = coins.setdefault(key, dict(key=key, chain=chain, ca=key.split('|', 1)[1], sym=sym, teams=[], first_ts=ts,
+                                       first_mc=e, peak=0))
+        c['teams'].append(dict(id=g, ts=ts, mc=round(e), gold=gmap[g].get('star') in ('win', 'pick'),
+                               proven=g in good_ids))
+        if ts < c['first_ts']:
+            c['first_ts'], c['first_mc'] = ts, e
+        c['peak'] = max(c['peak'], top or 0)
+    # fresh only: launched in the last 48 hours (age unknown: kept when the first buy was under $200K)
+    rows = []
+    for key, c in coins.items():
+        tk = tokens.get(key) or {}
+        cr = tk.get('created')
+        if cr and NOW - cr > 48 * 3600:
+            continue
+        if not cr and c['first_mc'] > 200_000:
+            continue
+        c['created'] = cr
+        rows.append(c)
+    # refresh prices for the ones that matter most (proven/gold teams first, then newest)
+    rows.sort(key=lambda c: (not any(t['gold'] for t in c['teams']), not any(t['proven'] for t in c['teams']), -c['first_ts']))
+    rows = rows[:220]
+    for chain in set(c['chain'] for c in rows):
+        cas = [c['ca'] for c in rows if c['chain'] == chain]
+        for i in range(0, len(cas), 30):
+            if time.time() > t_end:
+                break
+            try:
+                for r in ds_tokens(chain, cas[i:i + 30]):
+                    tk = tokens.setdefault(f'{chain}|{r["ca"]}', {})
+                    if r.get('mc'):
+                        tk.update(mc=r['mc'], liq=r.get('liq'), at=NOW, peak=max(tk.get('peak') or 0, r['mc']))
+                    if r.get('created') and not tk.get('created'):
+                        tk['created'] = r['created']
+            except Exception as e:
+                ERRORS.append(f'fresh prices {chain}: {type(e).__name__}')
+    ms = st.setdefault('moon_sent', {})
+    for k in [k for k, v in ms.items() if NOW - v > 7 * 86400]:
+        ms.pop(k)
+    out, pushes = [], []
+    for c in rows:
+        tk = tokens.get(c['key']) or {}
+        f0 = ff.get(c['key'])
+        if f0 and f0['ts'] <= c['first_ts'] + 60:
+            first = f0
+        else:
+            first = dict(ts=c['first_ts'], mc=round(c['first_mc']), g=min(c['teams'], key=lambda t: t['ts'])['id'])
+        cr = c.get('created') or tk.get('created')
+        mc_now = tk.get('mc') if tk.get('at') and NOW - tk['at'] < 3 * 3600 else None
+        if mc_now and not ((tk.get('liq') or 0) >= 3000 and mc_now <= 300 * tk['liq']):
+            mc_now = None                            # no real liquidity behind that price: not a real market cap
+        src = 'dexscreener' if mc_now else None
+        if not mc_now and c['key'] in lastmc and NOW - lastmc[c['key']][0] < 2 * 3600:
+            mc_now, src = lastmc[c['key']][1], 'last trade by our wallets'   # pools DexScreener can't price yet
+            fm = (f0 or {}).get('mc') or c['first_mc']
+            if fm and mc_now > 50 * fm:
+                mc_now, src = None, None             # 50x+ with no priced pool behind it: treat as a bad price
+        lmax = max(tk.get('liq_max') or 0, tk.get('liq') or 0)
+        pk_peak = c['peak'] if c['peak'] and lmax >= 3000 and c['peak'] <= 300 * lmax else 0
+        peak = max(pk_peak, mc_now or 0)            # highest real market cap seen AFTER the team's first buy
+        x = round(mc_now / first['mc'], 2) if mc_now and first.get('mc') else None
+        px = round(peak / first['mc'], 2) if peak and first.get('mc') else None
+        gold = any(t['gold'] for t in c['teams'])
+        proven = any(t['proven'] for t in c['teams'])
+        after = round((first['ts'] - cr) / 60) if cr else None
+        status = ('🚀 mooning' if x and x >= 3 and (mc_now or 0) >= 100_000 else '📈 up' if x and x >= 1.5
+                  else '📉 down' if x and x < 0.7 else '➖ flat' if x else 'not priced yet')
+        out.append(dict(chain=c['chain'], ca=c['ca'], sym=c['sym'], launched=cr, first=first, mins_after=after,
+                        teams=sorted(c['teams'], key=lambda t: t['ts'])[:6], n_teams=len(c['teams']), gold=gold,
+                        proven=proven, mc_now=round(mc_now) if mc_now else None, liq=round(tk['liq']) if tk.get('liq') else None,
+                        peak=round(peak) if peak else None, x=x, peak_x=px, status=status, mc_src=src,
+                        fresh_buy=bool(after is not None and after <= 360 and first.get('mc', 0) <= 1_000_000)))
+        # 🚀 MOONING: a proven team's fresh coin keeps running (bought at $1M MC or less, liquidity at least $10K)
+        if x and src == 'dexscreener' and (gold or proven) and first.get('mc', 0) <= 1_000_000 and (mc_now or 0) >= 100_000 \
+                and (tk.get('liq') or 0) >= 10_000:
+            lvl = max([l for l in (3, 10, 30, 100) if x >= l] or [0])
+            if lvl and ms.get(f"{c['key']}|{lvl}") is None:
+                pushes.append((lvl, c, first, mc_now, x, tk, cr, gold))
+    out.sort(key=lambda r: -(r['first'].get('ts') or 0))
+    topic = os.environ.get('NTFY_TOPIC', '').strip()
+    for lvl, c, first, mc_now, x, tk, cr, gold in sorted(pushes, key=lambda p: -p[4])[:5]:
+        ms[f"{c['key']}|{lvl}"] = NOW
+        for l in (3, 10, 30, 100):
+            if l < lvl:
+                ms.setdefault(f"{c['key']}|{l}", NOW)
+        if not topic:
+            continue
+        g = gmap.get(first.get('g')) or {}
+        name = g.get('nick') or g.get('short') or g.get('name') or first.get('g')
+        age = (NOW - cr) / 3600 if cr else None
+        after = f"{max(0, round((first['ts'] - cr) / 60))} min after launch" if cr else 'launch time unknown'
+        body = (f"{name} first bought {c['sym']} at ${first['mc']:,.0f} MC ({after}). Now ${mc_now:,.0f} MC = {x:.1f}x "
+                f"since their buy, liquidity ${tk.get('liq') or 0:,.0f}"
+                + (f", coin {age:.0f}h old" if age is not None else '') + f". {len(c['teams'])} of our team(s) in. "
+                "Already up a lot: size small, it can drop fast.")
+        payload = dict(topic=topic, title=f"🚀 MOONING {lvl}x {c['sym']} ({c['chain']})", message=body,
+                       tags=['rocket'], priority=5 if gold or lvl >= 10 else 4,
+                       click=f"https://gmgn.ai/{GMGN_NET.get(c['chain'], c['chain'])}/token/{c['ca']}")
+        try:
+            req = urllib.request.Request('https://ntfy.sh/', data=json.dumps(payload).encode('utf-8'),
+                                         headers={'Content-Type': 'application/json', 'User-Agent': UA})
+            urllib.request.urlopen(req, timeout=10).read()
+        except Exception as e:
+            ERRORS.append(f'moon push: {type(e).__name__}')
+    print(f'  fresh: {len(out)} fresh coins, {len(pushes)} mooning, {sum(1 for r in out if r["fresh_buy"])} bought within 6h of launch')
+    return dict(updated=NOW, rows=out[:200],
+                rules='Fresh = launched in the last 48 hours. Fresh buy = our team bought within 6 hours of launch at $1M MC '
+                      'or less. Mooning = 3x or more since that first buy, at least $100K MC now. Pushes at 3x, 10x, 30x, 100x.')
+
+
 def load_flags(groups, watch):
     """data/flags.txt from the research:
          team|<group id>|<label>|<reason>          a seed team caught dumping on followers: never drives signals
@@ -3429,6 +3578,13 @@ def main():
         c['x5'] += top / e >= 5
         c['teams'].add(kk.split('|', 1)[0])
     scorecard = {c: dict(n=v['n'], x15=v['x15'], x2=v['x2'], x5=v['x5'], teams=len(v['teams'])) for c, v in card.items()}
+    if left() > 100:
+        try:
+            frb = fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=min(40, left() - 80))
+            if frb:
+                save(os.path.join(OUT, 'fresh.json'), frb)
+        except Exception as e:
+            ERRORS.append(f'fresh book: {type(e).__name__} {str(e)[:80]}')
     trusted = {g for g in alert_ids                  # after we could get in, their tokens kept running often enough
                if (((peak.get(g) or {}).get('n', 0) >= 5 and (peak[g]['x2'] >= 0.25 or peak[g]['med'] >= 0.5))
                    or copy_ok(copy.get(g)))
