@@ -65,6 +65,8 @@ STATS_EVERY = float(_env('FAST_STATS_EVERY', '600'))
 RELOAD_EVERY = float(_env('FAST_RELOAD_EVERY', '1800'))
 WOKE_DAYS = float(_env('FAST_WOKE_DAYS', str(getattr(S, 'WOKE_DAYS', 30))))
 GIT_PULL = _env('FAST_GIT_PULL', '1') == '1'
+FRESH_H = float(_env('FAST_FRESH_H', '6'))              # Dec 26 (user): a fresh launch is at most 6 hours old ...
+FRESH_MC = float(_env('FAST_FRESH_MC', '1000000'))      # ... and bought at a market cap of at most $1M
 MAX_AGE = float(_env('FAST_MAX_AGE_H', '72')) * 3600   # Dec 25 (user): no pushes for old tokens: only coins under 3 days old
 PER_HOUR = 30                            # never more than this many fast alerts an hour
 CLEAN_RESERVE = 8                        # of those, kept for clean / winning-crew alerts (warnings get the rest)
@@ -1763,7 +1765,7 @@ class Pipeline:
         for g in teams[:3]:
             gg = self.targets.gmap.get(g, {})
             f = gg.get('peak') or {}
-            fs = f" (after entry: 2x+ on {f['x2']:.0%} of {f['n']}, peak median {f['med']:+.0%})" if f.get('n') else ''
+            fs = ''                                   # Dec 26 (user): the track-record stats in the push were confusing
             badge = {'win': '🏆 WINNING CREW ', 'win-watch': '🏆 ', 'pick': '🎯 COPY PICK ', 'money': '💰 PROFITABLE TEAM '}.get(gg.get('star'), '')
             names.append(f"{badge}{gg.get('nick') or gg.get('name') or g}{' *' if gg.get('legit') else ''}{fs}")
         wallets = {m['wallet'] for m in moves}
@@ -1795,10 +1797,25 @@ class Pipeline:
         title = ({'win': f"🏆 WINNING CREW BUY {sym} ({chain})", 'pick': f"🎯 COPY PICK BUY {sym} ({chain})",
                   'money': f"💰 PROFITABLE TEAM BUY {sym} ({chain})"}.get(star)
                  or f"⚡ TEAM BUY {sym} ({chain})") + (' ⏰ WOKE UP' if woke else '')
-        # Dec 25: gold crews and copy-trade picks are high alert: top priority when clean, and never below 4 with only
-        # soft warnings or checks still pending (real scams never get here: blockers() stops them earlier)
+        # Dec 26 (user) RULES: we want fresh launches the crews buy, not late buys.
+        #   FRESH = coin at most FRESH_H hours old and market cap at most FRESH_MC  -> 🆕 in the title, top priority
+        #           for gold crews / copy picks even with soft warnings (every brand-new coin has 'liquidity unknown')
+        #   LATE  = coin older than FRESH_H hours or market cap over FRESH_MC        -> 🟥 LATE, priority 2 (silent)
+        #   age unknown and market cap fine: the old rules, never above 4
         gold = star in ('win', 'pick')
-        prio = (5 if gold else 4) if ok and not pending else (4 if gold else 3)
+        fresh = age is not None and age <= FRESH_H and (not mc or mc <= FRESH_MC)
+        late_buy = (age is not None and age > FRESH_H) or (mc and mc > FRESH_MC)
+        if late_buy:
+            title = '🟥 LATE ' + title
+            body = (f"LATE: {'coin ' + age_txt if age_txt else 'coin age unknown'}, MC ${mc:,.0f}. Not an early entry, "
+                    f"don't chase. ") + body
+            prio = 2
+        elif fresh:
+            title = '🆕 FRESH LAUNCH ' + title
+            body = f"FRESH LAUNCH: coin {age_txt}, MC ${mc:,.0f}. " + body
+            prio = 5 if gold else (4 if ok and not pending else 3)
+        else:
+            prio = min(4, (5 if gold else 4) if ok and not pending else (4 if gold else 3))
         if not self.send(title, body, ca, chain, priority=prio,
                          tags=(['trophy'] if star == 'win' else ['dart'] if star == 'pick' else ['moneybag'] if star == 'money' else ['zap'])
                          + (['alarm_clock'] if woke else [])):

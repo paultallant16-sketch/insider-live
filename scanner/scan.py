@@ -1791,8 +1791,11 @@ def notify(rows, gmap):
         body = (f"{r['n_teams']} proven team(s), {r['n_wallets']} wallet(s) bought ${r['buy_usd']:,.0f} "
                 f"in {r['sym']} on {r['chain']} ({age_txt}, MC ${mc:,.0f}). {names}"
                 + (f". A wallet woke up after {r['woke']} days" if r.get('woke') else ''))
-        payload = dict(topic=topic, title=f"BUY SIGNAL {r['sym']} ({r['chain']})", message=body,
-                       tags=['rotating_light'], priority=4,
+        fresh = age <= 6 and (not mc or mc <= 1_000_000)      # Dec 26 (user) rules: same as the fast watcher
+        if not fresh:
+            body = f"LATE: coin {age_txt}, MC ${mc:,.0f}. Not an early entry, don't chase. " + body
+        payload = dict(topic=topic, title=('🆕 FRESH LAUNCH ' if fresh else '🟥 LATE ') + f"BUY SIGNAL {r['sym']} ({r['chain']})",
+                       message=body, tags=['rotating_light'], priority=4 if fresh else 2,
                        click=f"https://gmgn.ai/{GMGN_NET.get(r['chain'], r['chain'])}/token/{r['ca']}")
         try:                                  # JSON body: emoji / Chinese names are fine, unlike HTTP headers
             req = urllib.request.Request('https://ntfy.sh/', data=json.dumps(payload).encode('utf-8'),
