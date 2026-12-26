@@ -2069,6 +2069,27 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
         except Exception as e:
             p['held_err'] = type(e).__name__
         p['mc_now'] = pr.get('mc')
+    # Dec 26 (user): the "first buy" must not drift as old moves roll out of moves.json, and a late buy must say so.
+    # data/watch_first.json keeps the earliest crew buy we ever saw per coin; data/entries.json holds launch entries
+    # checked by hand against GMGN's first-70-buyers list (the crew's real entry, from before we were watching).
+    fpath = os.path.join(DATA, 'watch_first.json')
+    seen_first = load(fpath, {})
+    entries = load(os.path.join(DATA, 'entries.json'), {})
+    for (k, c, a), p in pos.items():
+        if not p['fb']:
+            continue
+        key = f'{k}|{c}|{a}'
+        old_fb = seen_first.get(key)
+        if old_fb and old_fb.get('ts') and old_fb['ts'] < p['fb']['ts']:
+            p['fb'] = old_fb
+        else:
+            seen_first[key] = p['fb']
+    seen_first = {k: v for k, v in seen_first.items() if (v.get('ts') or 0) >= NOW - 30 * 86400}
+    try:
+        with open(fpath, 'w', encoding='utf-8') as f:
+            json.dump(seen_first, f, separators=(',', ':'))
+    except Exception as e:
+        ERRORS.append(f'watch_first: {type(e).__name__}')
     teams = []
     for gid, g in top.items():
         P = [p for (k, c, a), p in pos.items() if k == gid]
@@ -2084,7 +2105,16 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
         for p in sorted([p for p in P if p['fb']], key=lambda p: -p['fb']['ts'])[:15]:
             per = sorted(p['per'].values(), key=lambda x: (x['first'] is None, x['first'] or 9e18))
             held = p.get('held_usd') if (p.get('mc_now') and (p.get('held_usd') or 0) <= 0.3 * p['mc_now']) else None
+            pr = price.get((p['chain'], p['ca'])) or {}
+            launched = pr.get('created')
+            fb = p['fb']
+            after_h = round((fb['ts'] - launched) / 3600, 1) if launched and fb.get('ts') else None
+            late = bool((fb.get('mc') or 0) >= 1_000_000 or (after_h is not None and after_h > 6))
+            ver = entries.get(f"{p['chain']}|{p['ca']}")
+            if ver and ver.get('by') not in (None, gid):
+                ver = None
             coins.append(dict(chain=p['chain'], ca=p['ca'], sym=p['sym'], first_buy=p['fb'], last_buy=p['lb'],
+                              launched=launched, after_h=after_h, late=late, verified=ver,
                               wallets_in=len(p['wallets']), team_size=size,
                               n_buys=sum(x['buys'] for x in per), n_sells=sum(x['sells'] for x in per),
                               bought=round(p['bought']), sold=round(p['sold']), held=held,
