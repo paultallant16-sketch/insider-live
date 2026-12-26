@@ -3578,9 +3578,9 @@ def main():
         c['x5'] += top / e >= 5
         c['teams'].add(kk.split('|', 1)[0])
     scorecard = {c: dict(n=v['n'], x15=v['x15'], x2=v['x2'], x5=v['x5'], teams=len(v['teams'])) for c, v in card.items()}
-    if left() > 100:
+    if left() > 20:                                  # cheap: one DexScreener call per 30 coins, within its own budget
         try:
-            frb = fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=min(40, left() - 80))
+            frb = fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=max(8, min(35, left() - 15)))
             if frb:
                 save(os.path.join(OUT, 'fresh.json'), frb)
         except Exception as e:
