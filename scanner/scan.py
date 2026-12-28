@@ -39,9 +39,38 @@ SOL_RPCS = ['https://api.mainnet-beta.solana.com', 'https://solana-rpc.publicnod
 SOL_RPCS_GAP = [('https://solana-rpc.publicnode.com', 0.1), ('https://solana-rpc.publicnode.com', 0.1),
                 ('https://api.mainnet-beta.solana.com', 0.4)]   # publicnode took 20 calls/s in a live test (13 Dec)
 GT_NET = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'eth', 'Robinhood': 'robinhood'}
+# Quieter EVM chains with real runners and few eyes on them (28 Dec: SIPHON on Ink and OK生活 on X Layer were missed
+# because these chains were not watched at all). Adding a chain = one entry here: every table below (RPC scans, prices,
+# discovery lists, GMGN / DexScreener links, phone alerts, the fast watcher) takes its values from it.
+#   gt = GeckoTerminal network, ds = DexScreener chain id (None: not indexed, prices come from GeckoTerminal),
+#   gmgn = GMGN slug, native = (chain, token) whose price values the native coin, base = quote tokens (money, not picks)
+WETH_MAIN = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2'
+NEW_CHAINS = {
+    'Ink': dict(gt='ink', ds='ink', gmgn='ink', short='INK', disc=2, native=('Ethereum', WETH_MAIN),
+                # HKT = hookit.fun's platform token: every hookit coin is bought ETH -> HKT -> coin (SIPHON's pool is
+                # SIPHON/HKT), so HKT moving is money moving, not a pick
+                base=['0x4200000000000000000000000000000000000006', '0xcf010ba185fd6ee6027b141e2c32614d673f8258'],
+                lists=['new_pools?page=1', 'pools?sort=h24_tx_count_desc&page=1', 'new_pools?page=2',
+                       'trending_pools?duration=6h&page=1', 'pools?sort=h24_volume_usd_desc&page=1', 'new_pools?page=3'],
+                # caps tested live 28 Dec: rpc-qnd 10,000 blocks per getLogs, rpc-gel 1,000, drpc 100
+                evm=dict(gt='ink', block_s=1.0, max_range=1000, back=600, bf_rng=10000,
+                         rpcs=['https://rpc-qnd.inkonchain.com', 'https://rpc-gel.inkonchain.com', 'https://ink.drpc.org'])),
+    'XLayer': dict(gt='x-layer', ds=None, gmgn='xlayer', short='XL', disc=2,
+                   native=('XLayer', '0xe538905cf8410324e03a5a23c1c177a474d59b2b'),          # WOKB
+                   base=['0xe538905cf8410324e03a5a23c1c177a474d59b2b'],
+                   lists=['new_pools?page=1', 'trending_pools?duration=6h&page=1', 'pools?sort=h24_tx_count_desc&page=1',
+                          'new_pools?page=2', 'trending_pools?duration=1h&page=1', 'pools?sort=h24_volume_usd_desc&page=1'],
+                   # every public X Layer node refuses getLogs over 100 blocks (tested live 28 Dec)
+                   evm=dict(gt='x-layer', block_s=1.0, max_range=100, back=600, bf_rng=100,
+                            rpcs=['https://xlayer.drpc.org', 'https://xlayerrpc.okx.com', 'https://rpc.xlayer.tech'])),
+}
+for _c, _v in NEW_CHAINS.items():
+    EVM[_c] = _v['evm']
+    GT_NET[_c] = _v['gt']
 # quote / base assets: a transfer of these is money moving, not a token pick
 BASE_SYMBOLS = {'WETH', 'ETH', 'WBNB', 'BNB', 'USDC', 'USDT', 'DAI', 'BUSD', 'FDUSD', 'USD1', 'USDE', 'TUSD',
-                'WSOL', 'SOL', 'WBTC', 'CBBTC', 'BTCB', 'USDC.E', 'USDBC', 'PYUSD', 'STETH', 'WSTETH', 'CBETH'}
+                'WSOL', 'SOL', 'WBTC', 'CBBTC', 'BTCB', 'USDC.E', 'USDBC', 'PYUSD', 'STETH', 'WSTETH', 'CBETH',
+                'WOKB', 'OKB', 'USDT0', 'USD₮0', 'XAUT0', 'WBTC.E', 'XBTC', 'XETH', 'HKT'}
 WSOL = 'So11111111111111111111111111111111111111112'
 STABLES = {'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF8KAQoQGyFw53xcjjZzdKgcqfTsQ'}
 SOL_BASE_MINTS = {WSOL} | STABLES
@@ -320,9 +349,42 @@ def token_info(chain, addrs, cache):
             cache[key] = row
             row['sym'] = html.unescape(row['sym'])
             row['name'] = html.unescape(row['name'])
+        _liq_from_ds(chain, chunk, cache)
 
 
-LIQ_ZERO_UNKNOWN = {'Robinhood'}   # chains where GT's total_reserve_in_usd is 0.0 for live pools (Dec 24 check)
+def _liq_from_ds(chain, chunk, cache):
+    """Ink (28 Dec): GeckoTerminal values hub-quoted / v4 pools at a few dollars (SIPHON: $15 of 'reserve' on a
+    pool DexScreener shows with $195K), which made a real runner look like a fake market cap. On such chains, a
+    GT reserve under $1K is replaced by DexScreener's best pair (its liquidity, or 'unknown' for a v4 pool that
+    really trades)."""
+    if chain not in LIQ_ZERO_UNKNOWN or chain not in DS_CHAIN or not DS.ok():
+        return
+    keys = {}
+    for a in chunk:
+        k = f'{chain}|{a if chain == "Solana" else a.lower()}'
+        row = cache.get(k)
+        if row and row.get('at') == NOW and (row.get('liq') is None or row['liq'] < 1000):
+            keys[k.split('|', 1)[1]] = row
+    if not keys:
+        return
+    try:
+        for d in ds_tokens(chain, list(keys)):
+            row = keys.get(d['ca'])
+            if not row:
+                continue
+            if d.get('liq') is not None and d['liq'] >= 1000:
+                row['liq'] = d['liq']
+                if row['liq'] > (row.get('liq_max') or 0):
+                    row['liq_max'], row['liq_max_mc'] = int(row['liq']), int(row['mc']) if row.get('mc') else None
+            elif d.get('liq') is None and (d.get('tx24') or 0) >= 30 and (d.get('vol24') or 0) >= 3000:
+                row['liq'] = None
+            if (d.get('vol24') or 0) > (row.get('vol24') or 0):
+                row['vol24'] = d['vol24']
+    except Exception as e:
+        ERRORS.append(f'ds liquidity {chain}: {type(e).__name__}')
+
+
+LIQ_ZERO_UNKNOWN = {'Robinhood', 'Ink', 'XLayer'}   # Ink / X Layer: Uniswap v4 pools (hookit.fun) report no reserve   # chains where GT's total_reserve_in_usd is 0.0 for live pools (Dec 24 check)
 
 
 def liq_zero_unknown(chain, row):
@@ -675,7 +737,7 @@ def alert_verdict(a, info, sf, k, settle=ALERT_SETTLE_S, t_key='first_alert'):
     A coin that pumped and died after the alert stays a clean alert, with fate 'died'. Rows from before the freeze
     are judged on the token's best moment we saw. Robinhood 'liquidity unknown' does not count (as in fast.py)."""
     def rh(why):
-        return [w for w in why if not (w == 'liquidity unknown' and a.get('chain') == 'Robinhood')]
+        return [w for w in why if not (w == 'liquidity unknown' and a.get('chain') in LIQ_ZERO_UNKNOWN)]
     bad, jwhy, fate = judge(info, sf, key=k, ref_mc=a.get('mc_at_alert') or a.get('mc_at_signal'))
     frz = a.get('frz') if isinstance(a.get('frz'), dict) else None
     unknown = frz is not None and 'liquidity unknown' in frz.get('why', []) and info.get('liq') is not None
@@ -1252,6 +1314,7 @@ for _i, _p in enumerate(_DEEP):
         DISC_PATHS.append(_HOT[(_i // 2) % 2])
     DISC_PATHS.append(_p)
 DISC_WEIGHT = {'Solana': 5, 'BSC': 3, 'Base': 3, 'Robinhood': 1, 'Ethereum': 1}   # share of list calls
+DISC_WEIGHT.update({c: v['disc'] for c, v in NEW_CHAINS.items()})
 DISC_MIN_MC = 500_000
 DISC_MAX_AGE = 7 * 86400
 CAND_MIN_MC = 30_000    # a token seen anywhere at $30K+ is tracked (cheap refreshes) until it crosses $500K or ages out
@@ -1290,11 +1353,22 @@ def _gt_pool_row(chain, p):
     ca = base.split('_', 1)[-1]
     if not ca:
         return None
-    return dict(ca=ca if chain == 'Solana' else ca.lower(),
-                mc=_f(a.get('market_cap_usd')) or _f(a.get('fdv_usd')) or 0,
-                created=_iso(a.get('pool_created_at') or ''), pool=a.get('address'),
-                liq=_f(a.get('reserve_in_usd')), sym=html.unescape((a.get('name') or '?').split(' / ')[0].strip())[:24],
-                price=_f(a.get('base_token_price_usd')))
+    row = dict(ca=ca if chain == 'Solana' else ca.lower(),
+               mc=_f(a.get('market_cap_usd')) or _f(a.get('fdv_usd')) or 0,
+               created=_iso(a.get('pool_created_at') or ''), pool=a.get('address'),
+               liq=_f(a.get('reserve_in_usd')), sym=html.unescape((a.get('name') or '?').split(' / ')[0].strip())[:24],
+               price=_f(a.get('base_token_price_usd')))
+    tx = (a.get('transactions') or {}).get('h24') or {}
+    try:
+        row['tx24'] = int(tx.get('buys') or 0) + int(tx.get('sells') or 0)
+    except Exception:
+        row['tx24'] = 0
+    row['vol24'] = _f((a.get('volume_usd') or {}).get('h24')) or 0
+    dex = str(((((p.get('relationships') or {}).get('dex') or {}).get('data') or {}).get('id')) or '')
+    if row['liq'] is not None and row['liq'] < 1000 and (chain in LIQ_ZERO_UNKNOWN or 'v4' in dex) \
+            and row['tx24'] >= 30 and row['vol24'] >= 3000:
+        row['liq'] = None                         # trades for real; GeckoTerminal just cannot value the pool
+    return row
 
 
 def note_cand(cand, chain, x, src, now):
@@ -1355,16 +1429,20 @@ def ingest(chain, rows, disc, cand, fresh, src, now):
         if not x or _is_base(x.get('sym')):
             continue
         mc, cr = x.get('mc') or 0, x.get('created')
-        if cr and now - cr < 12 * 3600 and (x.get('liq') or 0) >= 5000 and mc >= 20_000 and x.get('pool'):
+        if cr and now - cr < 12 * 3600 and mc >= 20_000 and x.get('pool') and \
+                ((x.get('liq') or 0) >= 5000 or (x.get('liq') is None and (x.get('tx24') or 0) >= 30)):
             fresh.append((chain, x['ca'], x['pool'], cr, mc))      # young pools with real money: mining candidates
         note_cand(cand, chain, x, src, now)
         promote(disc, cand, chain, x, now)
 
 
 def _next_path(rot, chain):
+    # quiet chains (Ink, X Layer): GT's 1h / 24h trending lists there are old coins, stables and xStocks; only new
+    # pools, trending 6h and the 24h trade-count sort show young coins (OK生活 was #2 on trending 6h)
+    paths = (NEW_CHAINS.get(chain) or {}).get('lists') or DISC_PATHS
     k = rot.get(chain, 0)
-    rot[chain] = (k + 1) % len(DISC_PATHS)
-    return DISC_PATHS[k % len(DISC_PATHS)]
+    rot[chain] = (k + 1) % len(paths)
+    return paths[k % len(paths)]
 
 
 def gt_list(chain, path, disc, cand, fresh):
@@ -1393,6 +1471,7 @@ def discover(chain, disc, st):
 # Not reachable from the dev container, so everything is defensive: 10 s timeouts, schema checks, and after three
 # failures in a row it is switched off for the rest of the pass. Set DEXSCREENER=0 to switch it off entirely.
 DS_CHAIN = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'ethereum'}
+DS_CHAIN.update({c: v['ds'] for c, v in NEW_CHAINS.items() if v.get('ds')})
 DS_CHAIN_R = {v: k for k, v in DS_CHAIN.items()}
 
 
@@ -1496,6 +1575,59 @@ def ds_tokens(chain, cas):
     return list(best.values())
 
 
+def gt_rows(chain, cas):
+    """Same row shape as ds_tokens, from GeckoTerminal tokens/multi (30 per call): for chains DexScreener does not
+    index (X Layer) and when DexScreener is off. Trades are summed over the token's top pools."""
+    out = []
+    if chain not in GT_NET or not cas:
+        return out
+    r = GT.get(f'/networks/{GT_NET[chain]}/tokens/multi/{",".join(cas[:30])}?include=top_pools')
+    pools = {p.get('id'): p.get('attributes') or {} for p in (r or {}).get('included', []) if isinstance(p, dict)}
+    for t in (r or {}).get('data', []) or []:
+        if not isinstance(t, dict):
+            continue
+        a = t.get('attributes') or {}
+        ca = a.get('address') or t.get('id', '').split('_', 1)[-1]
+        ca = ca if chain == 'Solana' else ca.lower()
+        tp = ((t.get('relationships') or {}).get('top_pools') or {}).get('data') or []
+        made, best, tx24, tx1h, sells = [], None, 0, 0, 0
+        for x in tp:
+            pa = pools.get(x.get('id')) or {}
+            c = _iso(pa.get('pool_created_at') or '')
+            if c:
+                made.append(c)
+            h24 = (pa.get('transactions') or {}).get('h24') or {}
+            h1 = (pa.get('transactions') or {}).get('h1') or {}
+            tx24 += int(h24.get('buys') or 0) + int(h24.get('sells') or 0)
+            tx1h += int(h1.get('buys') or 0) + int(h1.get('sells') or 0)
+            sells += int(h24.get('sells') or 0)
+            if best is None or (_f(pa.get('reserve_in_usd')) or 0) > (_f(best.get('reserve_in_usd')) or 0):
+                best = pa
+        liq = _f(a.get('total_reserve_in_usd'))
+        vol24 = _f((a.get('volume_usd') or {}).get('h24')) or 0
+        row = dict(ca=ca, mc=_f(a.get('market_cap_usd')) or _f(a.get('fdv_usd')) or 0, liq=liq,
+                   created=min(made) if made else None, pool=(best or {}).get('address'),
+                   sym=html.unescape(str(a.get('symbol') or '?'))[:24], price=_f(a.get('price_usd')),
+                   vol24=vol24, vol1h=_f(((best or {}).get('volume_usd') or {}).get('h1')) or 0,
+                   tx24=tx24, tx1h=tx1h, sells24=sells, src='gt')
+        if chain in LIQ_ZERO_UNKNOWN and liq is not None and liq < 1000 and tx24 >= 30 and vol24 >= 3000:
+            row['liq'] = None                  # v4 / hub-quoted pool GeckoTerminal cannot value: unknown, not $0
+        out.append(row)
+    return out
+
+
+def market_rows(chain, cas):
+    """(rows, authoritative). DexScreener first (no GT budget); GeckoTerminal for chains DexScreener does not index
+    (X Layer) or when it is off. authoritative = the answering source indexes this chain, so a coin it did not return
+    has no pool (only then may a coin be marked 'not trading')."""
+    if chain in DS_CHAIN and DS.ok():
+        rows = ds_tokens(chain, cas)
+        if rows or DS.ok():
+            return rows, True
+    rows = gt_rows(chain, cas)
+    return rows, bool(rows) and chain not in DS_CHAIN
+
+
 def evm_backfill(chain, ca, created, wallets, st):
     """Every transfer of this token INTO a watched wallet since the token launched (getLogs with the token as
     address filter, so any block range is allowed). Resumes across passes; keeps each wallet's first receipt."""
@@ -1511,10 +1643,15 @@ def evm_backfill(chain, ca, created, wallets, st):
         head = int(rpc.call('eth_blockNumber', []), 16)
     except Exception:
         return bf
+    floor = min(500, cfg['max_range'])               # X Layer nodes take 100 blocks per call at most
     if 'next' not in bf:
         age = max(NOW - (created or NOW), DISC_MAX_AGE)   # never trust a pool date alone: cover the full 7 days
+        if cfg['max_range'] < 1000 and created:
+            # 100-block chains: 7 days would be 6,000 calls. Only the first 6 h after launch count as FRESH, so
+            # cover launch to launch + 6 h (and the 6 h before, in case the pool date is late): ~430 calls, resumable
+            age = min(age, NOW - created + 6 * 3600)
         bf.update(next=max(0, head - int(age / cfg['block_s'] * 1.05) - 300), first={},
-                  rng=100000 if chain == 'Robinhood' else 20000)
+                  rng=100000 if chain == 'Robinhood' else cfg.get('bf_rng', 20000))
     wl = sorted(wallets)
     wset = set(wl)
     tops = [topic(w) for w in wl]
@@ -1529,13 +1666,15 @@ def evm_backfill(chain, ca, created, wallets, st):
                                                  'topics': [TRANSFER, None, tops[i:i + 500]]}]) or []
         except Exception as ex:
             msg = str(ex).lower()
-            cap = re.search(r'only (\d+) are allowed|max(?:imum)? (?:block )?range[^0-9]*(\d+)|(\d+) block', msg)
-            if bf['rng'] > 500 and any(x in msg for x in ('range', 'too many', 'exceed', 'large', 'limit', 'results', 'allowed')):
-                n = next((int(g) for g in (cap.groups() if cap else ()) if g), 0)
-                if 500 <= n < bf['rng']:
+            cap = re.search(r'only (\d+) are allowed|max(?:imum)? (?:block )?range[^0-9]*(\d+)|greater than (\d+)'
+                            r'|limited to an? ([\d,]+)|over (\d+) blocks|(\d+) block', msg)
+            if bf['rng'] > floor and any(x in msg for x in ('range', 'too many', 'exceed', 'large', 'limit', 'results',
+                                                            'allowed', 'greater')):
+                n = next((int(g.replace(',', '')) for g in (cap.groups() if cap else ()) if g), 0)
+                if floor <= n < bf['rng']:
                     bf['rng'] = bf['cap'] = n          # the node told us its limit; remember it
                 else:
-                    bf['rng'] = max(500, bf['rng'] // 4)
+                    bf['rng'] = max(floor, bf['rng'] // 4)
                 continue
             ERRORS.append(f'{chain} backfill: {str(ex)[:80]}')
             break
@@ -1557,7 +1696,7 @@ def evm_backfill(chain, ca, created, wallets, st):
             elif bn == prev[0] and l['transactionHash'] == prev[1]:
                 prev[2] = str(int(prev[2]) + raw)      # split delivery in the same buy
         bf['next'] = e + 1
-        bf['rng'] = min(bf['rng'] * 2, bf.get('cap') or (100_000 if chain == 'Robinhood' else 50_000))
+        bf['rng'] = min(bf['rng'] * 2, bf.get('cap') or (100_000 if chain == 'Robinhood' else cfg.get('bf_rng', 50_000)))
     if bf['next'] > head:
         bf['done'] = True
     tss = bf.setdefault('ts', {})
@@ -1574,6 +1713,7 @@ NATIVE_REF = {'BSC': ('BSC', '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c'),     
               'Base': ('Ethereum', '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2'),    # ETH (via mainnet WETH)
               'Ethereum': ('Ethereum', '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2'),
               'Robinhood': ('Ethereum', '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2')}
+NATIVE_REF.update({c: v['native'] for c, v in NEW_CHAINS.items()})
 
 
 def usd_paid(chain, tx, wallet, ca, tokens):
@@ -1695,6 +1835,7 @@ NOUN = ['Badgers', 'Bears', 'Bees', 'Bulls', 'Cobras', 'Comets', 'Condors', 'Coy
         'Lions', 'Lynxes', 'Mantas', 'Marlins', 'Minks', 'Moths', 'Orcas', 'Otters', 'Owls', 'Panthers', 'Pumas',
         'Ravens', 'Rhinos', 'Sharks', 'Sparrows', 'Stags', 'Swifts', 'Tigers', 'Vipers', 'Wasps', 'Wolves', 'Wrens']
 CHAIN_SHORT = {'Solana': 'SOL', 'Robinhood': 'RH', 'BSC': 'BSC', 'Base': 'BASE', 'Ethereum': 'ETH'}
+CHAIN_SHORT.update({c: v['short'] for c, v in NEW_CHAINS.items()})
 
 
 def team_style(g):
@@ -1755,6 +1896,7 @@ def label_groups(groups):
 
 # ---------------------------------------------------------------- phone alerts (ntfy.sh, free, no account)
 GMGN_NET = {'Solana': 'sol', 'Robinhood': 'robinhood', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'eth'}
+GMGN_NET.update({c: v['gmgn'] for c, v in NEW_CHAINS.items()})
 
 
 def _ntfy_seen(topic, hours=12):
@@ -1924,6 +2066,32 @@ def load_seed():
     return label_groups(groups), watch
 
 
+def mirror_evm(watch, proven, good_ids):
+    """An EVM address is the same wallet on every EVM chain. Proven, unflagged EVM team wallets are also watched on
+    the quiet chains (28 Dec: a Base team wallet was among the first 150 buyers of OK生活 on X Layer), under their own
+    team ids, so a buy there is credited to the team that earned its record elsewhere."""
+    n = 0
+    for mc in NEW_CHAINS:
+        mw = watch.setdefault(mc, {})
+        mp = proven.setdefault(mc, set())
+        for c0 in list(proven):
+            if c0 == 'Solana' or c0 in NEW_CHAINS:
+                continue
+            for w in proven[c0]:
+                gids = [g for g in watch.get(c0, {}).get(w, []) if g in good_ids]
+                if not gids:
+                    continue
+                w = w.lower()
+                cur = mw.setdefault(w, [])
+                for g in gids:
+                    if g not in cur:
+                        cur.append(g)
+                mp.add(w)
+                n += 1
+    DSTATS['mirrored'] = n
+    return n
+
+
 def load_stars():
     """data/stars.txt (Dec 24): hand-verified winning teams, one per line: id|badge|why. badge 'win' = verified winning
     crew that alerts; 'win-watch' = same record but shown on the site only (no phone alerts). Missing file: none."""
@@ -2048,7 +2216,7 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
             if time.time() > t_end:
                 break
             try:
-                for row in ds_tokens(chain, cas[i:i + 30]):
+                for row in market_rows(chain, cas[i:i + 30])[0]:
                     price[(chain, row['ca'])] = row
             except Exception as e:
                 ERRORS.append(f'watch prices {chain}: {type(e).__name__}')
@@ -2212,9 +2380,9 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
                 break
             try:
                 part = cas[i:i + 30]
-                got = ds_tokens(chain, part)
+                got, sure = market_rows(chain, part)
                 seen = {r['ca'] for r in got}
-                if got:                                  # DexScreener answered: coins it has no pool for are not trading
+                if got and sure:                         # the source indexes this chain: coins it has no pool for are not trading
                     for ca in part:
                         if ca not in seen:
                             tokens.setdefault(f'{chain}|{ca}', {}).update(mc=0, liq=0, at=NOW, tx24=0, tx1h=0, vol24=0, nopool=1)
@@ -2604,7 +2772,7 @@ def evm_early_buyers(chain, ca, c, budget_s=15):
             sts = bts(start)
             bs = max(0.02, (hts - sts) / max(1, head - start))
             eb.update(next=start, b0=start, t0=sts, bs=bs, head=head,
-                      end=min(head, start + int(6 * 3600 / bs)), rng=2000, rcv={}, snd={})
+                      end=min(head, start + int(6 * 3600 / bs)), rng=min(2000, cfg['max_range']), rcv={}, snd={})
     except Exception as e:
         eb['err'] = (eb.get('err') or 0) + 1
         if eb['err'] >= 3:
@@ -3227,14 +3395,15 @@ def main():
     proven = {}
     for chain, ws in watch.items():
         proven[chain] = {w for w, gids in ws.items() if any(x in good_ids for x in gids)}
-    evm_order = ['Robinhood', 'BSC', 'Base', 'Ethereum']
+    mirror_evm(watch, proven, good_ids)
+    evm_order = ['Robinhood', 'BSC', 'Base', 'Ethereum'] + list(NEW_CHAINS)
     k = st.get('pass_n', 0) % len(evm_order)                       # rotate so no chain is always last in line
     st['pass_n'] = st.get('pass_n', 0) + 1
     chains_order = ['Solana'] + evm_order[k:] + evm_order[:k]
     # fresh launches first: the new / trending lists feed both discovery and team mining. Done before the chain
     # scans so a slow pass can never skip them (it did, and mining silently collected nothing).
     t_disc = time.time() + 25
-    dorder = ['Solana', 'Robinhood', 'BSC', 'Base', 'Ethereum']
+    dorder = ['Solana', 'Robinhood', 'BSC', 'Base', 'Ethereum'] + list(NEW_CHAINS)
     dk = st.get('pass_n', 0) % len(dorder)                          # rotate: every chain gets new-launch lists
     for chain in dorder[dk:] + dorder[:dk]:
         if time.time() > t_disc:

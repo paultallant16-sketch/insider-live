@@ -87,15 +87,16 @@ def blockers(why, chain=''):
     # doubled 9% of the time against 50% for clean coins) is why they are marked risky instead of sent as clean.
     hard = []
     for w in why:
-        if S.real_scam(w) or (w == 'market cap far above liquidity' and chain != 'Robinhood'):
+        if S.real_scam(w) or (w == 'market cap far above liquidity' and chain not in S.LIQ_ZERO_UNKNOWN):
             hard.append(w)
     return hard
 MAX_LATE = 900                           # a buy found more than 15 min late is not worth a "fast" alert
-EVM_FAST = ('Robinhood', 'BSC', 'Base', 'Ethereum')
+EVM_FAST = ('Robinhood', 'BSC', 'Base', 'Ethereum') + tuple(S.NEW_CHAINS)   # Ink, X Layer (28 Dec)
 SOL = 'So11111111111111111111111111111111111111112'
 
 # EVM head following
 EVM_POLL = {'Robinhood': 1.0, 'BSC': 1.0, 'Base': 1.0, 'Ethereum': 2.0}
+EVM_POLL.update({c: max(1.0, S.EVM[c]['block_s']) for c in S.NEW_CHAINS})
 for _kv in _env('FAST_EVM_POLL', '').split(','):        # e.g. FAST_EVM_POLL="BSC=1.5,Base=0.8"
     if '=' in _kv:
         EVM_POLL[_kv.split('=')[0].strip()] = float(_kv.split('=')[1])
@@ -114,6 +115,7 @@ EXTRA_EVM = {
     'Ethereum': ['https://eth.drpc.org', 'https://1rpc.io/eth'],
     'Robinhood': [],
 }
+EXTRA_EVM.update({c: [] for c in S.NEW_CHAINS})
 PROBE_EXTRA = _env('FAST_PROBE_EXTRA', '1') == '1'
 QUOTA_REST = float(_env('FAST_QUOTA_REST', '1800'))   # an endpoint whose daily allowance is spent rests this long
 TOPIC_TRY = int(_env('FAST_TOPICS', '200'))           # wallets per log filter to try first; learned per endpoint
@@ -130,6 +132,7 @@ BASE_TOKENS = {
                  '0x6b175474e89094c44da98b954eedeac495271d0f'},
     'Robinhood': {'0x0bd7d308f8e1639fab988df18a8011f41eacad73', '0xce4fad1aad37b07ae8d7707de5642e185d9d9019'},
 }
+BASE_TOKENS.update({c: {a.lower() for a in v['base']} for c, v in S.NEW_CHAINS.items()})
 
 # Solana
 # "url@N" = at most N connections to that endpoint (publicnode held 10 x 25 subscriptions in a live test on 13 Dec;
@@ -586,6 +589,14 @@ def load_targets():
     for chain, ws in watch.items():
         m = {w: [x for x in gids if x in good] for w, gids in ws.items()}
         tgt[chain] = {w: v for w, v in m.items() if v}
+    for mc in S.NEW_CHAINS:                             # 28 Dec: proven EVM team wallets also watched on Ink / X Layer
+        mt = tgt.setdefault(mc, {})
+        for c0, ws in list(tgt.items()):
+            if c0 == 'Solana' or c0 in S.NEW_CHAINS:
+                continue
+            for w, gids in ws.items():
+                cur = mt.setdefault(w.lower(), [])
+                cur.extend(g for g in gids if g not in cur)
     return gmap, tgt
 
 
@@ -1911,7 +1922,7 @@ def main():
     targets = Targets()
     targets.reload()
     pipe, followers, fetcher, poller, ws = build(targets)
-    for chain in ('Ethereum', 'BSC', 'Robinhood'):          # warm the prices every valuation needs
+    for chain in ('Ethereum', 'BSC', 'Robinhood') + tuple(S.NEW_CHAINS):   # warm the prices every valuation needs
         pipe.io.submit(pipe.native_price, chain)
     pipe.io.submit(pipe.sol_price)
     for f in followers.values():
