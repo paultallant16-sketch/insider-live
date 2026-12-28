@@ -2154,6 +2154,8 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
 
     def top(gid):
         g = gmap.get(gid) or {}
+        if g.get('poor_live') or g.get('flag'):
+            return False                              # teams whose recent buys keep failing: never "best"
         return g.get('star') in ('win', 'pick', 'money') or g.get('grade') in ('Elite', 'Strong')
     ff = st.setdefault('fresh_first', {})            # coin -> the first buy we saw: ts, wallet, usd, mc, group
     for m in sorted(moves, key=lambda m: m['ts']):
