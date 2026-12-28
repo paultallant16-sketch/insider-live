@@ -1479,6 +1479,13 @@ def ds_tokens(chain, cas):
                    created=int(cr / 1000) if isinstance(cr, (int, float)) and cr > 1e12 else None,
                    pool=p.get('pairAddress'), sym=html.unescape(str(bt.get('symbol') or '?'))[:24],
                    price=_f(p.get('priceUsd')))
+        tx = p.get('txns') if isinstance(p.get('txns'), dict) else {}
+        vo = p.get('volume') if isinstance(p.get('volume'), dict) else {}
+        h24 = tx.get('h24') if isinstance(tx.get('h24'), dict) else {}
+        h1 = tx.get('h1') if isinstance(tx.get('h1'), dict) else {}
+        row.update(tx24=int((_f(h24.get('buys')) or 0) + (_f(h24.get('sells')) or 0)),
+                   tx1h=int((_f(h1.get('buys')) or 0) + (_f(h1.get('sells')) or 0)),
+                   sells24=int(_f(h24.get('sells')) or 0), vol24=_f(vo.get('h24')) or 0, vol1h=_f(vo.get('h1')) or 0)
         if row['created']:
             made[ca] = min(made.get(ca) or row['created'], row['created'])   # token age = its oldest pair
         if ca not in best or (liq or 0) > (best[ca].get('liq') or 0):
@@ -2109,6 +2116,8 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
             per = sorted(p['per'].values(), key=lambda x: (x['first'] is None, x['first'] or 9e18))
             held = p.get('held_usd') if (p.get('mc_now') and (p.get('held_usd') or 0) <= 0.3 * p['mc_now']) else None
             pr = price.get((p['chain'], p['ca'])) or {}
+            if pr and ((pr.get('tx24') or 0) < 10 or not pr.get('mc')):
+                continue                                 # Dec 28 (user): no trades in 24h / no market: not tradeable, not shown
             launched = pr.get('created')
             fb = p['fb']
             after_h = round((fb['ts'] - launched) / 3600, 1) if launched and fb.get('ts') else None
@@ -2118,6 +2127,7 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
                 ver = None
             coins.append(dict(chain=p['chain'], ca=p['ca'], sym=p['sym'], first_buy=p['fb'], last_buy=p['lb'],
                               launched=launched, after_h=after_h, late=late, verified=ver,
+                              liq=round(pr['liq']) if pr.get('liq') else None, tx24=pr.get('tx24'), vol24=round(pr.get('vol24') or 0),
                               wallets_in=len(p['wallets']), team_size=size,
                               n_buys=sum(x['buys'] for x in per), n_sells=sum(x['sells'] for x in per),
                               bought=round(p['bought']), sold=round(p['sold']), held=held,
@@ -2200,9 +2210,18 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
             if time.time() > t_end:
                 break
             try:
-                for r in ds_tokens(chain, cas[i:i + 30]):
+                part = cas[i:i + 30]
+                got = ds_tokens(chain, part)
+                seen = {r['ca'] for r in got}
+                if got:                                  # DexScreener answered: coins it has no pool for are not trading
+                    for ca in part:
+                        if ca not in seen:
+                            tokens.setdefault(f'{chain}|{ca}', {}).update(mc=0, liq=0, at=NOW, tx24=0, tx1h=0, vol24=0, nopool=1)
+                for r in got:
                     tk = tokens.setdefault(f'{chain}|{r["ca"]}', {})
-                    tk.update(mc=r.get('mc'), liq=r.get('liq'), at=NOW)
+                    tk.update(mc=r.get('mc'), liq=r.get('liq'), at=NOW, tx24=r.get('tx24'), tx1h=r.get('tx1h'),
+                              sells24=r.get('sells24'), vol24=r.get('vol24'))
+                    tk.pop('nopool', None)
                     if r.get('created') and not tk.get('created'):
                         tk['created'] = r['created']
             except Exception as e:
@@ -2218,7 +2237,11 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
         mc, liq = (tk.get('mc') or 0, tk.get('liq') or 0) if fresh_px else (0, 0)
         if liq:
             lq[c['key']] = max(lq.get(c['key']) or 0, liq)
-        live = liq >= 8000 and mc and mc <= 40 * liq
+        tx24, vol24, tx1h = tk.get('tx24') or 0, tk.get('vol24') or 0, tk.get('tx1h') or 0
+        has_tx = tk.get('tx24') is not None              # trade counts came with this price (DexScreener)
+        trades = fresh_px and (not has_tx or (tx24 >= 30 and vol24 >= 3000 and (tk.get('sells24') or 0) >= 5))
+        pool_ok = (liq >= 8000 and mc and mc <= 40 * liq) or (not liq and tx1h >= 30 and vol24 >= 20000)
+        live = bool(trades and pool_ok and mc)
         if live:
             vp[c['key']] = max(vp.get(c['key']) or 0, mc)
         if c['key'] not in vp:                        # older peaks: only if well backed by the most liquidity we saw
@@ -2227,8 +2250,12 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
                 vp[c['key']] = tk['peak']
         if live:
             health = 'live'
+        elif tk.get('nopool') and fresh_px and not mc:
+            health = 'no pool'
         elif not fresh_px or mc is None:
             health = 'unpriced'
+        elif has_tx and tx24 < 10:
+            health = 'no trades'                      # nobody trading it in 24h: not a coin you could trade
         elif (lq.get(c['key']) or 0) >= 8000 and liq < 1000:
             health = 'rugged'
         elif mc < 5000 or liq < 1000:
@@ -2247,6 +2274,7 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
                         teams=sorted(c['teams'], key=lambda t: t['ts'])[:6], n_teams=len(c['teams']),
                         gold=any(t['gold'] for t in c['teams']), top=any(t['top'] for t in c['teams']),
                         health=health, mc_now=round(mc) if live else None, liq=round(liq) if liq else None,
+                        tx24=tx24, vol24=round(vol24),
                         vpeak=round(vpeak), peak_x=px, x=x, hit=hit, copies=1))
     # copycat spam: same name 3+ times on one chain -> keep only the best copy
     by = collections.defaultdict(list)
@@ -2258,6 +2286,8 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
         L.sort(key=lambda r: (r['health'] == 'live', r['peak_x'], r['first']['ts']), reverse=True)
         L[0]['copies'] = len(L)
         keep.append(L[0])
+        for r in L[1:]:
+            r['copy_of'] = len(L)                     # a copycat launch of the same name (still listed in 'all')
         spam += len(L) - 1
     live_rows = [r for r in keep if r['health'] == 'live' and NOW - r['first']['ts'] <= 24 * 3600]
     live_rows.sort(key=lambda r: (not r['top'], -(r['x'] or 0)))
@@ -2299,7 +2329,14 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
         except Exception as e:
             ERRORS.append(f'moon push: {type(e).__name__}')
     print(f'  fresh: {len(out)} fresh buys, {len(live_rows)} live, {len(hits)} verified hits, {spam} copycats, hidden {dict(hidden)}')
-    return dict(updated=NOW, live=live_rows[:60], hits=hits[:60],
+    every = sorted(out, key=lambda r: -(r['first'].get('ts') or 0))[:450]
+    slim = [dict(chain=r['chain'], ca=r['ca'], sym=r['sym'], launched=r['launched'], mins_after=r['mins_after'],
+                 first=dict(ts=r['first'].get('ts'), mc=r['first'].get('mc'), g=r['first'].get('g')),
+                 teams=[t['id'] for t in r['teams'][:3]], n_teams=r['n_teams'], top=r['top'], gold=r['gold'],
+                 health=r['health'], mc_now=r['mc_now'], liq=r['liq'], vpeak=r['vpeak'], peak_x=r['peak_x'],
+                 tx24=r.get('tx24'), vol24=r.get('vol24'),
+                 copy_of=r.get('copy_of'), copies=r.get('copies', 1)) for r in every]
+    return dict(updated=NOW, live=live_rows[:60], hits=hits[:60], all=slim,
                 counts=dict(fresh=len(out), live=len(live_rows), hits=len(hits), copycats=spam,
                             hidden={k: v for k, v in hidden.items()}),
                 rules='Fresh buy = our team bought within 6 hours of launch at $1M MC or less. Live = pool has at least $8K '
