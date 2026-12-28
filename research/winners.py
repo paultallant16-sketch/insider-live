@@ -10,19 +10,23 @@ T0 = time.time()
 BUDGET = float(os.environ.get('BUDGET_S', 5 * 3600))
 NOW = int(time.time())
 DAYS = 32
-NETS_ALL = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'eth', 'Robinhood': 'robinhood'}
+NETS_ALL = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'eth', 'Robinhood': 'robinhood',
+            'Ink': 'ink', 'XLayer': 'x-layer'}      # Ink + X Layer added 28 Dec (quiet chains with real runners)
 ONLY = os.environ.get('CHAIN')
 NETS = {k: v for k, v in NETS_ALL.items() if not ONLY or k == ONLY}
-DS_CHAIN = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'ethereum', 'Robinhood': 'robinhood'}
+DS_CHAIN = {'Solana': 'solana', 'BSC': 'bsc', 'Base': 'base', 'Ethereum': 'ethereum', 'Robinhood': 'robinhood', 'Ink': 'ink'}
 EVM = {'BSC': ['https://bsc.drpc.org', 'https://bsc-mainnet.public.blastapi.io', 'https://binance.llamarpc.com', 'https://1rpc.io/bnb'],
        'Base': ['https://base-rpc.publicnode.com', 'https://base.gateway.tenderly.co', 'https://mainnet.base.org'],
        'Ethereum': ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'],
-       'Robinhood': ['https://rpc.mainnet.chain.robinhood.com', 'https://rpc.nodeflare.app/robinhood/public']}
+       'Robinhood': ['https://rpc.mainnet.chain.robinhood.com', 'https://rpc.nodeflare.app/robinhood/public'],
+       'Ink': ['https://rpc-gel.inkonchain.com', 'https://rpc-qnd.inkonchain.com', 'https://ink.drpc.org'],
+       'XLayer': ['https://rpc.xlayer.tech', 'https://xlayerrpc.okx.com', 'https://xlayer.drpc.org']}
 SOL = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com']
 SOL_HIST = ['https://api.mainnet-beta.solana.com', 'https://solana-rpc.publicnode.com']   # publicnode keeps ~1 day of history
 TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'
 SKIP_SYM = {'WETH', 'ETH', 'WBNB', 'BNB', 'USDC', 'USDT', 'DAI', 'BUSD', 'FDUSD', 'USD1', 'USDE', 'SOL', 'WSOL',
-            'CBBTC', 'WBTC', 'BTCB', 'JITOSOL', 'MSOL', 'STETH', 'WSTETH', 'CAKE', 'VIRTUAL', 'AERO'}
+            'CBBTC', 'WBTC', 'BTCB', 'JITOSOL', 'MSOL', 'STETH', 'WSTETH', 'CAKE', 'VIRTUAL', 'AERO',
+            'WOKB', 'OKB', 'USDT0', 'USD₮0', 'XAUT0', 'KRAKEN'}
 DIAG = {'errors': [], 'gt_calls': 0, 'gt_429': 0, 'rpc_calls': 0, 'rpc_err': 0, 'stage': ''}
 
 
@@ -132,7 +136,9 @@ class DS:
 def ds_tokens(chain, cas):
     """Current state of up to thousands of tokens, 30 per call: best pair by liquidity, price, fdv, socials."""
     out = {}
-    dch = DS_CHAIN[chain]
+    dch = DS_CHAIN.get(chain)
+    if not dch:
+        return out                  # X Layer: not on DexScreener; GeckoTerminal covers it
     for i in range(0, len(cas), 30):
         r = DS.get(f'/latest/dex/tokens/{",".join(cas[i:i + 30])}')
         for p in (r or {}).get('pairs') or []:
