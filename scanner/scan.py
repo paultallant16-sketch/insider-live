@@ -2240,7 +2240,7 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
         tx24, vol24, tx1h = tk.get('tx24') or 0, tk.get('vol24') or 0, tk.get('tx1h') or 0
         has_tx = tk.get('tx24') is not None              # trade counts came with this price (DexScreener)
         trades = fresh_px and (not has_tx or (tx24 >= 30 and vol24 >= 3000 and (tk.get('sells24') or 0) >= 5))
-        pool_ok = (liq >= 8000 and mc and mc <= 40 * liq) or (not liq and tx1h >= 30 and vol24 >= 20000)
+        pool_ok = liq >= 8000 and mc and mc <= 40 * liq   # zero / tiny liquidity: the price is not real, whatever trades show
         live = bool(trades and pool_ok and mc)
         if live:
             vp[c['key']] = max(vp.get(c['key']) or 0, mc)
