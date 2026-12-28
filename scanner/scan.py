@@ -1488,8 +1488,9 @@ def ds_tokens(chain, cas):
                    sells24=int(_f(h24.get('sells')) or 0), vol24=_f(vo.get('h24')) or 0, vol1h=_f(vo.get('h1')) or 0)
         if row['created']:
             made[ca] = min(made.get(ca) or row['created'], row['created'])   # token age = its oldest pair
-        if ca not in best or (liq or 0) > (best[ca].get('liq') or 0):
-            best[ca] = row
+        if ca not in best or ((liq or 0) + (row.get('vol24') or 0) / 1000) > \
+                ((best[ca].get('liq') or 0) + (best[ca].get('vol24') or 0) / 1000):
+            best[ca] = row                         # most liquidity; v4 pools report none, so volume breaks the tie
     for ca, row in best.items():
         row['created'] = made.get(ca) or row['created']
     return list(best.values())
@@ -2234,13 +2235,16 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
     for c in rows:
         tk = tokens.get(c['key']) or {}
         fresh_px = tk.get('at') and NOW - tk['at'] < 3 * 3600
-        mc, liq = (tk.get('mc') or 0, tk.get('liq') or 0) if fresh_px else (0, 0)
+        mc, liq = (tk.get('mc') or 0, tk.get('liq')) if fresh_px else (0, 0)
+        liq_unknown = fresh_px and liq is None and tk.get('tx24') is not None   # e.g. Uniswap v4: DexScreener reports no liquidity
+        liq = liq or 0
         if liq:
             lq[c['key']] = max(lq.get(c['key']) or 0, liq)
         tx24, vol24, tx1h = tk.get('tx24') or 0, tk.get('vol24') or 0, tk.get('tx1h') or 0
         has_tx = tk.get('tx24') is not None              # trade counts came with this price (DexScreener)
         trades = fresh_px and (not has_tx or (tx24 >= 30 and vol24 >= 3000 and (tk.get('sells24') or 0) >= 5))
-        pool_ok = liq >= 8000 and mc and mc <= 40 * liq   # zero / tiny liquidity: the price is not real, whatever trades show
+        pool_ok = (liq >= 8000 and mc and mc <= 40 * liq) or (liq_unknown and tx24 >= 30 and vol24 >= 3000)
+        # reported zero / tiny liquidity: the price is not real, whatever trades show
         live = bool(trades and pool_ok and mc)
         if live:
             vp[c['key']] = max(vp.get(c['key']) or 0, mc)
@@ -2256,7 +2260,7 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
             health = 'unpriced'
         elif has_tx and tx24 < 10:
             health = 'no trades'                      # nobody trading it in 24h: not a coin you could trade
-        elif (lq.get(c['key']) or 0) >= 8000 and liq < 1000:
+        elif (lq.get(c['key']) or 0) >= 8000 and liq < 1000 and not liq_unknown:
             health = 'rugged'
         elif mc < 5000 or liq < 1000:
             health = 'dead'
