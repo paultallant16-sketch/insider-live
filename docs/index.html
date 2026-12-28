@@ -150,7 +150,7 @@ a.gl{color:var(--text)}a.gl:hover{color:var(--blue);text-decoration:none}
 <header>
   <div>
     <h1>Insider Live</h1>
-    <div class="sub">What the insider teams we found are buying right now on Solana, Robinhood Chain, BSC, Base and Ethereum, and how those buys have done since. A team buying is a lead to look at, not a reason to buy.</div>
+    <div class="sub">What the insider teams we found are buying right now on Solana, Robinhood Chain, BSC, Base, Ethereum, Ink and X Layer, and how those buys have done since. A team buying is a lead to look at, not a reason to buy.</div>
   </div>
   <div class="stamp"><span class="pulse" id="pulse"></span><span id="stamp">Loading…</span></div>
 </header>
@@ -182,9 +182,12 @@ a.gl{color:var(--text)}a.gl:hover{color:var(--blue);text-decoration:none}
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script>
 'use strict';
-const CH=['All','Solana','Robinhood','BSC','Base','Ethereum'];
-const GM={Solana:'sol',Robinhood:'robinhood',BSC:'bsc',Base:'base',Ethereum:'eth'};
-const DS={Solana:'solana',Robinhood:'robinhood',BSC:'bsc',Base:'base',Ethereum:'ethereum'};
+const CH=['All','Solana','Robinhood','BSC','Base','Ethereum','Ink','XLayer'];
+const GM={Solana:'sol',Robinhood:'robinhood',BSC:'bsc',Base:'base',Ethereum:'eth',Ink:'ink',XLayer:'xlayer'};
+const DS={Solana:'solana',Robinhood:'robinhood',BSC:'bsc',Base:'base',Ethereum:'ethereum',Ink:'ink'};
+/* GeckoTerminal network ids: live prices for chains DexScreener does not index (X Layer), and a second source
+   before any coin is called "not trading" (Dec 28: Ink + X Layer added). */
+const GTN={Solana:'solana',Robinhood:'robinhood',BSC:'bsc',Base:'base',Ethereum:'eth',Ink:'ink',XLayer:'x-layer'};
 const VIEWS=['fresh','signals','hot','best','copy','feed','teams','kols','book','alerts','new','how'];
 const NTFY_TOPIC='insider-live-49ab55a62a52',NTFY_URL='https://ntfy.sh/'+NTFY_TOPIC;
 const PROVEN_GRADES=new Set(['Elite','Strong','Tested']);
@@ -215,12 +218,12 @@ const gmgn=(c,ca)=>esc(`https://gmgn.ai/${net(GM,c)}/token/${encodeURIComponent(
 /* ---- LIVE market caps (Dec 28, user: "everything raw, live, 100% correct"): every MC-now on the page is filled
    straight from DexScreener in your browser and refreshed every 20 s. "live" = fetched just now; "no liquidity" =
    under $1K in the pool, so the price is not real; "not trading" = no DEX pool exists right now. ---- */
-const LP={},DSC={Solana:'solana',Ethereum:'ethereum',Base:'base',BSC:'bsc',Robinhood:'robinhood'};let lpRun=false;
+const LP={},DSC={Solana:'solana',Ethereum:'ethereum',Base:'base',BSC:'bsc',Robinhood:'robinhood',Ink:'ink'};let lpRun=false;
 function lpKey(c,ca){return str(c)+'|'+str(ca)}
 function tradeable(v){if(!v||v.none)return[false,'no DEX pool'];if((v.tx24||0)<10)return[false,'no trades in 24h'];if((v.sells24||0)<5)return[false,'almost no sells (possible honeypot)'];
   if(v.liq!=null&&v.liq<1000)return[false,'no liquidity (price not real)'];if(v.liq!=null&&v.mc>300*v.liq)return[false,'MC far above its liquidity (price not real)'];if(v.liq==null&&v.mc>100*Math.max(v.vol24||0,1))return[false,'MC not backed by trading (price not real)'];if((v.vol24||0)<3000)return[false,'under $3K volume in 24h'];return[true,'']}
 function lmcTxt(v,fb){if(v&&v.none)return'<span class="tag down" title="No DEX pool found right now">⛔ not trading</span>';
-  if(v&&v.mc!=null){const [ok,why]=tradeable(v);return`<b>${usd(v.mc)}</b>${ok?'':` <span class="tag down" title="Not a coin you could trade right now">⛔ ${esc(why)}</span>`} <span class="lv" title="Live from DexScreener, refreshed every 20 s">● live</span>`}
+  if(v&&v.mc!=null){const [ok,why]=tradeable(v);return`<b>${usd(v.mc)}</b>${ok?'':` <span class="tag down" title="Not a coin you could trade right now">⛔ ${esc(why)}</span>`} <span class="lv" title="Live from ${v.src||'DexScreener'}, refreshed every 20 s">● live</span>`}
   return fb?`${usd(fb)} <span class="faint" title="From the last scan; the live price is loading">scan</span>`:'<span class="faint">loading…</span>'}
 function LMC(c,ca,fb){if(!ca)return usd(fb);const k=lpKey(c,ca);return`<span data-lp="${esc(k)}" data-fb="${num(fb)||''}">${lmcTxt(LP[k],num(fb))}</span>`}
 function LX(c,ca,buy){if(!ca||!num(buy))return'—';return`<span data-lpx="${esc(lpKey(c,ca))}" data-buy="${num(buy)}"><span class="faint">…</span></span>`}
@@ -237,6 +240,22 @@ function lpPaint(){
 function lpPair(p){const l=p.liquidity&&p.liquidity.usd!=null?(num(p.liquidity.usd)||0):null,T=p.txns||{},V=p.volume||{};return{mc:num(p.marketCap)||num(p.fdv)||0,liq:l,t:Date.now()/1000,
   tx24:(num(T.h24&&T.h24.buys)||0)+(num(T.h24&&T.h24.sells)||0),sells24:num(T.h24&&T.h24.sells)||0,buys24:num(T.h24&&T.h24.buys)||0,
   tx1h:(num(T.h1&&T.h1.buys)||0)+(num(T.h1&&T.h1.sells)||0),vol24:num(V.h24)||0,vol1h:num(V.h1)||0,p}}
+function gtPair(t,inc,net){const a=t.attributes||{},ids=arr(t.relationships&&t.relationships.top_pools&&t.relationships.top_pools.data).map(x=>x.id);
+  let pl=null,w=-1;ids.forEach(id=>{const q=inc[id];if(!q)return;const b=q.attributes||{},x=(num(b.reserve_in_usd)||0)+(num(b.volume_usd&&b.volume_usd.h24)||0)/1000;if(x>w){w=x;pl=q}});
+  const b=pl&&pl.attributes||{},tx=b.transactions||{},h24=tx.h24||{},h1=tx.h1||{},V=b.volume_usd||{},PC=b.price_change_percentage||{};
+  const m=num(a.market_cap_usd)||num(a.fdv_usd)||0,v24=num(V.h24)||0;let liq=num(b.reserve_in_usd);if(liq===0&&v24>=1000&&m<=1000*v24)liq=null;   // GT shows 0 for some live v4 pools: unknown, not drained
+  if(!pl)return null;
+  return{mc:m,liq,t:Date.now()/1000,tx24:(num(h24.buys)||0)+(num(h24.sells)||0),sells24:num(h24.sells)||0,buys24:num(h24.buys)||0,tx1h:(num(h1.buys)||0)+(num(h1.sells)||0),vol24:v24,vol1h:num(V.h1)||0,src:'GeckoTerminal',
+    p:{priceUsd:a.price_usd,marketCap:m,priceChange:{m5:num(PC.m5),h1:num(PC.h1),h6:num(PC.h6),h24:num(PC.h24)},txns:{h1,h24},volume:{h1:num(V.h1),h24:v24},
+       pairCreatedAt:Date.parse(b.pool_created_at)||null,dexId:str(pl.relationships&&pl.relationships.dex&&pl.relationships.dex.data&&pl.relationships.dex.data.id),
+       url:b.address?`https://www.geckoterminal.com/${net}/pools/${b.address}`:'',baseToken:{symbol:a.symbol}}}}
+async function gtFill(c,K){const n=GTN[c];if(!n||!K.length)return[];const left=[];
+  for(let i=0;i<K.length;i+=30){const part=K.slice(i,i+30);
+    try{const j=await fetch(`https://api.geckoterminal.com/api/v2/networks/${n}/tokens/multi/`+part.map(k=>k.slice(k.indexOf('|')+1)).join(',')+'?include=top_pools').then(r=>r.json());
+      const inc={};arr(j.included).forEach(x=>inc[x.id]=x);const got={};arr(j.data).forEach(t=>{const ad=str(t.attributes&&t.attributes.address);got[c==='Solana'?ad:ad.toLowerCase()]=t});
+      part.forEach(k=>{const ca=k.slice(k.indexOf('|')+1),t=got[c==='Solana'?ca:ca.toLowerCase()],v=t&&gtPair(t,inc,n);if(v)LP[k]=v;else left.push(k)})}catch(e){}   // rate-limited / offline: unknown, never "not trading"
+    if(i+30<K.length)await new Promise(r=>setTimeout(r,2100))}   // GeckoTerminal: about 30 calls a minute
+  return left}
 function lpW(p){return(num(p.liquidity&&p.liquidity.usd)||0)+(num(p.volume&&p.volume.h24)||0)/1000+(num(p.txns&&p.txns.h24&&p.txns.h24.buys)||0)/1e6}
 function lpPick(pairs,ca,want){const c=str(ca).toLowerCase();let best=null,any=null;for(const p of arr(pairs)){if(String(p.baseToken&&p.baseToken.address||'').toLowerCase()!==c)continue;
   if(p.chainId===want){if(!best||lpW(p)>lpW(best))best=p}else if(!any||lpW(p)>lpW(any))any=p}return best||any}
@@ -244,11 +263,13 @@ async function lpRefresh(force){if(lpRun||(document.hidden&&!force))return;
   const ks=new Set();document.querySelectorAll('[data-lp],[data-lpx],[data-lpl],[data-lps]').forEach(e=>ks.add(e.dataset.lp||e.dataset.lpx||e.dataset.lpl||e.dataset.lps));
   const t0=Date.now()/1000,need=[...ks].filter(k=>!LP[k]||t0-LP[k].t>18);if(!need.length){lpPaint();return}
   lpRun=true;try{const by={};need.forEach(k=>{const c=k.slice(0,k.indexOf('|'));(by[c]=by[c]||[]).push(k)});const miss=[];
-    for(const [c,K] of Object.entries(by)){const dc=DSC[c];for(let i=0;i<K.length;i+=20){const part=K.slice(i,i+20);
+    for(const [c,K] of Object.entries(by)){const dc=DSC[c];if(!dc){miss.push(...K);continue}for(let i=0;i<K.length;i+=20){const part=K.slice(i,i+20);
       try{const j=await fetch(`https://api.dexscreener.com/tokens/v1/${dc}/`+part.map(k=>k.slice(k.indexOf('|')+1)).join(',')).then(r=>r.json());
         part.forEach(k=>{const p=lpPick(j,k.slice(k.indexOf('|')+1),dc);if(p)LP[k]=lpPair(p);else miss.push(k)})}catch(e){}
       await new Promise(r=>setTimeout(r,250))}}
-    for(const k of miss.slice(0,12)){const ca=k.slice(k.indexOf('|')+1);   // double-check one by one before calling it "not trading"
+    const mb={};miss.forEach(k=>{const c=k.slice(0,k.indexOf('|'));(mb[c]=mb[c]||[]).push(k)});const miss2=[];   // second source: GeckoTerminal
+    for(const [c,K] of Object.entries(mb)){const L=await gtFill(c,K);L.forEach(k=>{if(DSC[c])miss2.push(k);else LP[k]={none:true,t:Date.now()/1000}})}
+    for(const k of miss2.slice(0,12)){const ca=k.slice(k.indexOf('|')+1);   // double-check one by one before calling it "not trading"
       try{const j=await fetch('https://api.dexscreener.com/latest/dex/tokens/'+ca).then(r=>r.json());const p=lpPick(j.pairs,ca,DSC[k.slice(0,k.indexOf('|'))]);LP[k]=p?lpPair(p):{none:true,t:Date.now()/1000}}catch(e){}
       await new Promise(r=>setTimeout(r,200))}
   }finally{lpRun=false}lpPaint()}
@@ -260,19 +281,21 @@ async function openCoin(c,ca,sym){const k=lpKey(c,ca);let m=document.getElementB
   m.className='cmodal';m.innerHTML='<div class="cbox"><div class="muted">Loading live data…</div></div>';
   try{const j=await fetch('https://api.dexscreener.com/latest/dex/tokens/'+ca).then(r=>r.json());const P=arr(j.pairs).filter(p=>String(p.baseToken&&p.baseToken.address).toLowerCase()===str(ca).toLowerCase());
     P.sort((a,b)=>(num(b.liquidity&&b.liquidity.usd)||0)-(num(a.liquidity&&a.liquidity.usd)||0));const p=P[0];
-    if(p)LP[k]=lpPair(p);else LP[k]={none:true,t:Date.now()/1000};
+    if(p)LP[k]=lpPair(p);else{const L=await gtFill(c,[k]);if(L.length)LP[k]={none:true,t:Date.now()/1000}}
   }catch(e){}
+  let gi={};if(GTN[c])try{const j=await fetch(`https://api.geckoterminal.com/api/v2/networks/${GTN[c]}/tokens/${ca}/info`).then(r=>r.json());const a=j.data&&j.data.attributes||{},h=a.holders||{};
+    gi={holders:num(h.count),top10:num(h.distribution_percentage&&h.distribution_percentage.top_10),honeypot:a.is_honeypot}}catch(e){}
   const v=LP[k]||{},p=v.p||{},T=p.txns||{},V=p.volume||{},PC=p.priceChange||{},[ok,why]=tradeable(v);
   const fr=arr(FRS&&FRS.all).find(r=>r.ca===ca)||arr(FRS&&FRS.live).find(r=>r.ca===ca);
   const mv=D.moves.filter(x=>x.ca===ca).sort((a,b)=>num(a.ts)-num(b.ts));
-  const hot=arr(D.hot).find(x=>x.ca===ca)||arr(D.sig).find(x=>x.ca===ca)||{};
+  const hot0=arr(D.hot).find(x=>x.ca===ca)||arr(D.sig).find(x=>x.ca===ca)||{},hot={holders:gi.holders!=null?gi.holders:hot0.holders,top10:gi.top10!=null?gi.top10:hot0.top10};
   let wc=null;arr(WAT&&WAT.teams).forEach(t=>arr(t.coins).forEach(cc=>{if(cc.ca===ca)wc={t,c:cc}}));
   const pct2=x=>x==null?'—':`<span class="${x>=0?'up':'down'}">${x>0?'+':''}${(+x).toFixed(1)}%</span>`;
   const age=p.pairCreatedAt?(Date.now()-p.pairCreatedAt)/3600000:null;
   const soc=[...arr(p.info&&p.info.websites).map(w=>`<a href="${esc(w.url)}" target="_blank" rel="noopener">website</a>`),...arr(p.info&&p.info.socials).map(x=>`<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.type)}</a>`)].join(' · ')||'<span class="muted">none listed</span>';
   const buys=mv.filter(x=>x.side==='buy'),sells=mv.filter(x=>x.side==='sell');
   m.innerHTML=`<div class="cbox"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><b style="font-size:20px">${esc(sym||p.baseToken&&p.baseToken.symbol||'?')}</b> <span class="tag">${esc(c)}</span> <span class="mono muted">${short(ca)}</span></div><button class="lbtn" data-x="1">✕ close</button></div>
-   <div class="callout" style="margin:10px 0;border-left:4px solid ${ok?'var(--up)':'var(--down)'}"><b>${ok?'✅ Tradeable right now':'⛔ Not tradeable: '+esc(why)}</b><div class="muted" style="font-size:12px">Our rule: a real DEX pool, at least 30 trades and 5 sells in 24h, at least $3K volume, and real liquidity. Live from DexScreener just now.</div></div>
+   <div class="callout" style="margin:10px 0;border-left:4px solid ${ok?'var(--up)':'var(--down)'}"><b>${ok?'✅ Tradeable right now':'⛔ Not tradeable: '+esc(why)}</b><div class="muted" style="font-size:12px">Our rule: a real DEX pool, at least 30 trades and 5 sells in 24h, at least $3K volume, and real liquidity. Live from ${esc(v.src||'DexScreener')} just now.</div></div>${gi.honeypot==='yes'||gi.honeypot===true?'<div class="callout" style="border-left:4px solid var(--down)"><b>⛔ GeckoTerminal flags this as a honeypot</b></div>':''}
    <h4>📈 Live market</h4><div class="nums"><span>MC <b>${usd(v.mc)}</b></span><span>Liquidity <b>${v.liq==null?'not reported (pool type)':usd(v.liq)}</b></span><span>Price <b>${p.priceUsd?'$'+(+p.priceUsd).toPrecision(4):'—'}</b></span><span>Pool age <b>${age==null?'—':age<48?Math.round(age)+'h':Math.round(age/24)+'d'}</b></span><span>DEX <b>${esc(p.dexId||'—')}</b></span></div>
    <div class="nums"><span>Change 5m ${pct2(PC.m5)}</span><span>1h ${pct2(PC.h1)}</span><span>6h ${pct2(PC.h6)}</span><span>24h ${pct2(PC.h24)}</span></div>
    <div class="nums"><span>Trades 1h <b>${cnt(num(T.h1&&T.h1.buys)||0)} buys / ${cnt(num(T.h1&&T.h1.sells)||0)} sells</b></span><span>24h <b>${cnt(num(T.h24&&T.h24.buys)||0)} / ${cnt(num(T.h24&&T.h24.sells)||0)}</b></span><span>Volume 1h <b>${usd(V.h1)}</b> · 24h <b>${usd(V.h24)}</b></span></div>
@@ -281,14 +304,14 @@ async function openCoin(c,ca,sym){const k=lpKey(c,ca);let m=document.getElementB
    ${fr?`<div class="nums"><span>First in: ${teamChip((fr.first||{}).g||arr(fr.teams)[0])}</span><span>at <b>${usd((fr.first||{}).mc)}</b> MC</span><span>${fr.mins_after<=1?'at launch':fr.mins_after+' min after launch'}</span><span>${(fr.first||{}).ts?dt(fr.first.ts):''}</span><span>${cnt(fr.n_teams)} of our teams in</span>${fr.vpeak?`<span>verified peak <b>${usd(fr.vpeak)}</b> (${fx(fr.peak_x)})</span>`:''}</div><div style="margin:4px 0">${arr(fr.teams).map(t=>teamChip(t.id||t)).join(' ')}</div>`:'<div class="muted">Not in our fresh-launch list (bought later than 6h after launch, or above $1M MC).</div>'}
    ${wc?`<div class="muted" style="margin-top:6px">${teamChip(wc.t.id)}: ${cnt(wc.c.wallets_in)} of ${cnt(wc.c.team_size)} wallets in · ${cnt(wc.c.n_buys)} buys, ${usd(wc.c.bought)} in · ${num(wc.c.sold)?usd(wc.c.sold)+' out':'nothing sold'}</div>`:''}
    ${mv.length?`<div class="scroll" style="margin-top:6px"><table class="mini"><thead><tr><th>When</th><th>Wallet</th><th>Team</th><th>Side</th><th class="n">$</th><th class="n">MC then</th></tr></thead><tbody>${mv.slice(-40).map(x=>`<tr><td>${dt(x.ts)}</td><td class="mono">${short(x.wallet)}</td><td>${chips(x.groups,2)}</td><td class="${x.side==='buy'?'up':'down'}">${esc(x.side)}</td><td class="n">${usd(x.usd)}</td><td class="n">${usd(x.mc)}</td></tr>`).join('')}</tbody></table></div><div class="muted" style="font-size:12px">${buys.length} buys, ${sells.length} sells by our wallets in the recent window (the last few hours are kept in full).</div>`:'<div class="muted" style="margin-top:6px">No trades by our wallets in the recent window.</div>'}
-   <div style="margin-top:10px">${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener chart</a> · `:''}<a href="${gmgn(c,ca)}" target="_blank" rel="noopener">GMGN</a> · <span class="muted">Leads, not financial advice.</span></div></div>`;
+   <div style="margin-top:10px">${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener">${v.src==='GeckoTerminal'?'GeckoTerminal':'DexScreener'} chart</a> · `:''}<a href="${gmgn(c,ca)}" target="_blank" rel="noopener">GMGN</a> · <span class="muted">Leads, not financial advice.</span></div></div>`;
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){const m=document.getElementById('coinModal');if(m)m.remove()}});
 window.addEventListener('hashchange',()=>{const m=document.getElementById('coinModal');if(m)m.remove()});
 document.addEventListener('click',e=>{const a=e.target.closest('[data-coin]');if(!a)return;e.preventDefault();const [c,ca,...sy]=a.dataset.coin.split('|');openCoin(c,ca,sy.join('|'))});
 
 
-const dex=(c,ca)=>esc(`https://dexscreener.com/${net(DS,c)}/${encodeURIComponent(str(ca))}`);
+const dex=(c,ca)=>esc(DS[c]||!GTN[c]?`https://dexscreener.com/${net(DS,c)}/${encodeURIComponent(str(ca))}`:`https://www.geckoterminal.com/${GTN[c]}/tokens/${encodeURIComponent(str(ca))}`);
 const symOf=r=>esc(str(r.sym).trim()||'?');
 function tokLink(r){return r.ca?`<a href="${gmgn(r.chain,r.ca)}" target="_blank" rel="noopener"><b>${symOf(r)}</b></a>`:`<b>${symOf(r)}</b>`}
 function links(r,extra=''){return`<div class="links">${r.ca?`${coinBtn(r.chain,r.ca,r.sym)}<a href="${gmgn(r.chain,r.ca)}" target="_blank" rel="noopener">GMGN</a><a href="${dex(r.chain,r.ca)}" target="_blank" rel="noopener">DexScreener</a>`:''}${extra}</div>`}
@@ -1187,7 +1210,7 @@ function vFresh(){
   const age=t=>{if(!t)return'';const h=(Date.now()/1000-t)/3600;return h<1?Math.round(h*60)+'m old':h<48?Math.round(h)+'h old':Math.round(h/24)+'d old'};
   const crew=r=>arr(r.teams).slice(0,2).map(t=>teamChip(t.id)).join(' ')+(r.n_teams>2?` <span class="muted">+${r.n_teams-2} more</span>`:'');
   const after=r=>r.mins_after<=1?'at launch':r.mins_after<60?r.mins_after+' min after launch':Math.round(r.mins_after/60)+'h after launch';
-  const links=r=>`${coinBtn(r.chain,r.ca,r.sym)} · <a href="${gmgn(r.chain,r.ca)}" target="_blank" rel="noopener">GMGN</a> · <a href="https://dexscreener.com/${({Solana:'solana',Ethereum:'ethereum',Base:'base',BSC:'bsc',Robinhood:'robinhood'})[r.chain]||'search'}/${r.ca}" target="_blank" rel="noopener">DexScreener</a>`;
+  const links=r=>`${coinBtn(r.chain,r.ca,r.sym)} · <a href="${gmgn(r.chain,r.ca)}" target="_blank" rel="noopener">GMGN</a> · <a href="${dex(r.chain,r.ca)}" target="_blank" rel="noopener">DexScreener</a>`;
   const card=r=>{const x=num(r.x),fb=r.first||{};const col=x>=3?'var(--up)':x>=1?'#9be7b5':'var(--down)';return`<div class="fcard" style="border:1px solid var(--line);border-left:4px solid ${col};border-radius:10px;padding:10px 12px;background:rgba(255,255,255,.02)">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><div><b style="font-size:17px">${esc(r.sym)}</b> <span class="tag">${esc(r.chain)}</span>${r.gold?' <span class="tag star-win">🏆 gold</span>':''}</div><div style="font-size:22px;font-weight:800">${LX(r.chain,r.ca,fb.mc)}</div></div>
     <div class="chain" style="margin:2px 0 6px">${age(r.launched)}${r.copies>1?` · <span title="same name launched ${r.copies} times on this chain">${r.copies} copies, best shown</span>`:''}</div>
