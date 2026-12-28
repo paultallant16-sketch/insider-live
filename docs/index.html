@@ -379,7 +379,7 @@ function kpis(){
   const b3=D.hot.filter(h=>inChain(h)&&num(h.change)!=null);const upN=b3.filter(h=>num(h.change)>0).length;
   $('#kpis').innerHTML=[
     ['🔥 Fresh runners up now',FRS&&FRS.live?arr(FRS.live).filter(r=>r.top&&inChain(r)&&num(r.x)>=1).length:'—','our best teams bought within 6h of launch; above their buy, real liquidity'],
-    ['🏆 Verified hits (7 days)',FRS&&FRS.hits?(()=>{const H=arr(FRS.hits).filter(r=>r.top&&inChain(r));return H.length?H.length+' · best '+H[0].sym+' '+fx(H[0].peak_x):'0'})():'—','5x+ from their buy, or past $300K'],
+    ['🏆 Verified hits (7 days)',FRS&&FRS.hits?(()=>{const H=arr(FRS.hits).filter(r=>r.top&&inChain(r)&&!['rugged','no pool','no trades'].includes(r.health));return H.length?H.length+' · best '+H[0].sym+' '+fx(H[0].peak_x):'0'})():'—','5x+ from their buy, or past $300K'],
     ['Proven-team buys in last 6h',b6.length+' · '+usd(b6.filter(m=>!(num(m.mc)&&num(m.usd)>0.2*num(m.mc))&&num(m.usd)<250000).reduce((s,m)=>s+(num(m.usd)||0),0)),'$'+FEED_MIN+'+ buys only'+(movesSpan()&&movesSpan()<6*3600-600?' · data kept: last '+dur(movesSpan()):'')],
     ['Teams buying in last 24h',act.size+' of '+D.groups.filter(g=>g.kind!=='kol'&&inChain(g)).length,''],
   ].map(([k,v,s])=>`<div class="kpi"><span>${esc(k)}</span><b>${esc(v)}</b>${s?`<small>${esc(s)}</small>`:''}</div>`).join('');
@@ -1183,7 +1183,7 @@ let FRS=null,freshAll=false,freshMore=false,freshDead=false;
 function vFresh(){
   if(!FRS||!FRS.live){$('#view').innerHTML='<div class="card empty">The fresh-launch board is updating. It refreshes every scan (about 10 minutes).</div>';return}
   const f=x=>(chain==='All'||x.chain===chain)&&(freshAll||x.top);
-  const L=arr(FRS.live).filter(f),H=arr(FRS.hits).filter(f),C=FRS.counts||{},hid=C.hidden||{};
+  const L=arr(FRS.live).filter(f),H=arr(FRS.hits).filter(f).filter(r=>!['rugged','no pool','no trades'].includes(r.health)),C=FRS.counts||{},hid=C.hidden||{};
   const age=t=>{if(!t)return'';const h=(Date.now()/1000-t)/3600;return h<1?Math.round(h*60)+'m old':h<48?Math.round(h)+'h old':Math.round(h/24)+'d old'};
   const crew=r=>arr(r.teams).slice(0,2).map(t=>teamChip(t.id)).join(' ')+(r.n_teams>2?` <span class="muted">+${r.n_teams-2} more</span>`:'');
   const after=r=>r.mins_after<=1?'at launch':r.mins_after<60?r.mins_after+' min after launch':Math.round(r.mins_after/60)+'h after launch';
@@ -1192,7 +1192,7 @@ function vFresh(){
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><div><b style="font-size:17px">${esc(r.sym)}</b> <span class="tag">${esc(r.chain)}</span>${r.gold?' <span class="tag star-win">🏆 gold</span>':''}</div><div style="font-size:22px;font-weight:800">${LX(r.chain,r.ca,fb.mc)}</div></div>
     <div class="chain" style="margin:2px 0 6px">${age(r.launched)}${r.copies>1?` · <span title="same name launched ${r.copies} times on this chain">${r.copies} copies, best shown</span>`:''}</div>
     <div style="font-size:13px;line-height:1.55">🥇 Bought at <b>${usd(fb.mc)}</b> MC, ${after(r)}<br>📈 Now ${LMC(r.chain,r.ca,r.mc_now)} · x now ${LX(r.chain,r.ca,(r.first||{}).mc)}<br>💧 Liquidity ${LLQ(r.chain,r.ca,r.liq)} · verified peak ${usd(r.vpeak)} (${fx(r.peak_x)})<br>👥 ${crew(r)}<br><span class="muted">${fb.ts?'first buy '+ago(fb.ts):''}</span> · ${links(r)}</div></div>`};
-  const hitRow=r=>{const fb=r.first||{};const st=r.health==='live'?(num(r.x)>=1?'<span class="up">🟢 still running</span>':'<span class="muted">🟡 cooled off</span>'):r.health==='rugged'?'<span class="down">🔴 liquidity pulled</span>':'<span class="muted">⚪ faded</span>';return`<tr class="${r.peak_x>=10?'winrow':''}"><td><b>${esc(r.sym)}</b> <span class="tag">${esc(r.chain)}</span><div class="chain">${links(r)}</div></td><td>${crew(r)}</td><td class="n"><b>${usd(fb.mc)}</b><div class="chain">${after(r)}</div></td><td class="n"><b>${usd(r.vpeak)}</b></td><td class="n up"><b>${fx(r.peak_x)}</b></td><td class="n">${LMC(r.chain,r.ca,r.mc_now)}</td><td><span data-lps="${esc(lpKey(r.chain,r.ca))}" data-buy="${num(fb.mc)||''}">${st}</span></td><td class="muted">${fb.ts?dt(fb.ts):''}</td></tr>`};
+  const hitRow=r=>{const fb=r.first||{};if(0)return'';const st=r.health==='live'?(num(r.x)>=1?'<span class="up">🟢 still running</span>':'<span class="muted">🟡 cooled off</span>'):r.health==='rugged'?'<span class="down">🔴 liquidity pulled</span>':'<span class="muted">⚪ faded</span>';return`<tr class="${r.peak_x>=10?'winrow':''}" data-lphide="${esc(lpKey(r.chain,r.ca))}"><td><b>${esc(r.sym)}</b> <span class="tag">${esc(r.chain)}</span><div class="chain">${links(r)}</div></td><td>${crew(r)}</td><td class="n"><b>${usd(fb.mc)}</b><div class="chain">${after(r)}</div></td><td class="n"><b>${usd(r.vpeak)}</b></td><td class="n up"><b>${fx(r.peak_x)}</b></td><td class="n">${LMC(r.chain,r.ca,r.mc_now)}</td><td><span data-lps="${esc(lpKey(r.chain,r.ca))}" data-buy="${num(fb.mc)||''}">${st}</span></td><td class="muted">${fb.ts?dt(fb.ts):''}</td></tr>`};
   const nh=(hid.dead||0)+(hid.rugged||0)+(hid.thin||0)+(hid.unpriced||0);
   $('#view').innerHTML=`<div class="callout hero" style="border-left-color:#3ddc84;background:rgba(61,220,132,.06)">
     <div class="k">🆕 Fresh launches our teams bought early · updated ${ago(FRS.updated)}</div>
