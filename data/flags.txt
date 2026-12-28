@@ -1370,3 +1370,4 @@ team|R8:R80-S15|Followers lose|Audit 15 Dec: copy-trade median -85%
 team|AUTO:7a9332|Alerted tokens almost always die|Audit 15 Dec: 34 of 37 alerted tokens died; its 56,585x best hit is a pricing error
 team|PR:PR_N25|Leader is a dump-ring wallet|Audit 15 Dec: leader is a SHOGGOTH ring wallet (flags.txt ring)
 team|PR:PR_N05|Shares a wallet with a team that sells into KOL buyers|Audit 15 Dec: shares a wallet with XR:LR_T04 (flagged: sells into KOL buyers)
+team|XC:E-C12|Launch operator (scam pattern)|Pine Jackals is the FLOKIMAS/Cheese launch network: its own pre-funded wallets buy in the first minutes and sell to later buyers. Cheese and the 22 Dec FLOKIMAS had their liquidity pulled; the main FLOKIMAS has no DEX pool and no trades now. Watched, never followed.
