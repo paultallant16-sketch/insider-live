@@ -218,7 +218,7 @@ const gmgn=(c,ca)=>esc(`https://gmgn.ai/${net(GM,c)}/token/${encodeURIComponent(
 const LP={},DSC={Solana:'solana',Ethereum:'ethereum',Base:'base',BSC:'bsc',Robinhood:'robinhood'};let lpRun=false;
 function lpKey(c,ca){return str(c)+'|'+str(ca)}
 function tradeable(v){if(!v||v.none)return[false,'no DEX pool'];if((v.tx24||0)<10)return[false,'no trades in 24h'];if((v.sells24||0)<5)return[false,'almost no sells (possible honeypot)'];
-  if(v.liq<1000&&(v.tx1h||0)<30)return[false,'no liquidity'];if((v.vol24||0)<3000)return[false,'under $3K volume in 24h'];return[true,'']}
+  if(v.liq<1000)return[false,'no liquidity (price not real)'];if((v.vol24||0)<3000)return[false,'under $3K volume in 24h'];return[true,'']}
 function lmcTxt(v,fb){if(v&&v.none)return'<span class="tag down" title="No DEX pool found right now">⛔ not trading</span>';
   if(v&&v.mc!=null){const [ok,why]=tradeable(v);return`<b>${usd(v.mc)}</b>${ok?'':` <span class="tag down" title="Not a coin you could trade right now">⛔ ${esc(why)}</span>`} <span class="lv" title="Live from DexScreener, refreshed every 20 s">● live</span>`}
   return fb?`${usd(fb)} <span class="faint" title="From the last scan; the live price is loading">scan</span>`:'<span class="faint">loading…</span>'}
@@ -233,19 +233,24 @@ function lpPaint(){
     let t;const [ok,why]=tradeable(v);if(!ok)t=`<span class="down">⛔ ${esc(why)}</span>`;
     else if(b&&v.mc>=b)t=v.mc>=3*b?'<span class="up">🚀 running</span>':'<span class="up">🟢 above their buy</span>';else t='<span class="muted">🟡 below their buy</span>';e.innerHTML=t});
 }
-async function lpRefresh(){if(lpRun||document.hidden)return;
+function lpPair(p){const l=num(p.liquidity&&p.liquidity.usd)||0,T=p.txns||{},V=p.volume||{};return{mc:num(p.marketCap)||num(p.fdv)||0,liq:l,t:Date.now()/1000,
+  tx24:(num(T.h24&&T.h24.buys)||0)+(num(T.h24&&T.h24.sells)||0),sells24:num(T.h24&&T.h24.sells)||0,buys24:num(T.h24&&T.h24.buys)||0,
+  tx1h:(num(T.h1&&T.h1.buys)||0)+(num(T.h1&&T.h1.sells)||0),vol24:num(V.h24)||0,vol1h:num(V.h1)||0,p}}
+function lpPick(pairs,ca,want){const c=str(ca).toLowerCase();let best=null,any=null;for(const p of arr(pairs)){if(String(p.baseToken&&p.baseToken.address||'').toLowerCase()!==c)continue;
+  const l=num(p.liquidity&&p.liquidity.usd)||0;if(p.chainId===want){if(!best||l>(num(best.liquidity&&best.liquidity.usd)||0))best=p}else if(!any||l>(num(any.liquidity&&any.liquidity.usd)||0))any=p}return best||any}
+async function lpRefresh(force){if(lpRun||(document.hidden&&!force))return;
   const ks=new Set();document.querySelectorAll('[data-lp],[data-lpx],[data-lpl],[data-lps]').forEach(e=>ks.add(e.dataset.lp||e.dataset.lpx||e.dataset.lpl||e.dataset.lps));
   const t0=Date.now()/1000,need=[...ks].filter(k=>!LP[k]||t0-LP[k].t>18);if(!need.length){lpPaint();return}
-  lpRun=true;try{const low={};need.forEach(k=>{low[k.slice(k.indexOf('|')+1).toLowerCase()]=k});
-    for(let i=0;i<need.length;i+=30){const part=need.slice(i,i+30);
-      try{const j=await fetch('https://api.dexscreener.com/latest/dex/tokens/'+part.map(k=>k.slice(k.indexOf('|')+1)).join(',')).then(r=>r.json());
-        const best={},any={};for(const p of arr(j.pairs)){const k=low[String(p.baseToken&&p.baseToken.address||'').toLowerCase()];if(!k)continue;
-          const l=num(p.liquidity&&p.liquidity.usd)||0,T=p.txns||{},V=p.volume||{},o={mc:num(p.marketCap)||num(p.fdv)||0,liq:l,t:Date.now()/1000,
-            tx24:(num(T.h24&&T.h24.buys)||0)+(num(T.h24&&T.h24.sells)||0),sells24:num(T.h24&&T.h24.sells)||0,buys24:num(T.h24&&T.h24.buys)||0,
-            tx1h:(num(T.h1&&T.h1.buys)||0)+(num(T.h1&&T.h1.sells)||0),vol24:num(V.h24)||0,vol1h:num(V.h1)||0,p:p};
-          if(p.chainId===DSC[k.slice(0,k.indexOf('|'))]){if(!best[k]||l>best[k].liq)best[k]=o}else if(!any[k]||l>any[k].liq)any[k]=o}
-        part.forEach(k=>{LP[k]=best[k]||any[k]||{none:true,t:Date.now()/1000}})}catch(e){}
-      if(i+30<need.length)await new Promise(r=>setTimeout(r,300))}}finally{lpRun=false}lpPaint()}
+  lpRun=true;try{const by={};need.forEach(k=>{const c=k.slice(0,k.indexOf('|'));(by[c]=by[c]||[]).push(k)});const miss=[];
+    for(const [c,K] of Object.entries(by)){const dc=DSC[c];for(let i=0;i<K.length;i+=20){const part=K.slice(i,i+20);
+      try{const j=await fetch(`https://api.dexscreener.com/tokens/v1/${dc}/`+part.map(k=>k.slice(k.indexOf('|')+1)).join(',')).then(r=>r.json());
+        part.forEach(k=>{const p=lpPick(j,k.slice(k.indexOf('|')+1),dc);if(p)LP[k]=lpPair(p);else miss.push(k)})}catch(e){}
+      await new Promise(r=>setTimeout(r,250))}}
+    for(const k of miss.slice(0,12)){const ca=k.slice(k.indexOf('|')+1);   // double-check one by one before calling it "not trading"
+      try{const j=await fetch('https://api.dexscreener.com/latest/dex/tokens/'+ca).then(r=>r.json());const p=lpPick(j.pairs,ca,DSC[k.slice(0,k.indexOf('|'))]);LP[k]=p?lpPair(p):{none:true,t:Date.now()/1000}}catch(e){}
+      await new Promise(r=>setTimeout(r,200))}
+  }finally{lpRun=false}lpPaint()}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)lpRefresh()});
 setInterval(lpRefresh,20000);
 /* ---- 🔎 Full coin analysis (Dec 28, user): who of ours bought, when, size, MC; live market; tradeable verdict ---- */
 function coinBtn(c,ca,sym){return ca?`<a href="#" class="cbtn" data-coin="${esc(str(c)+'|'+str(ca)+'|'+str(sym||''))}" title="Who bought, live market, tradeable or not">🔎 analysis</a>`:''}
@@ -253,7 +258,7 @@ async function openCoin(c,ca,sym){const k=lpKey(c,ca);let m=document.getElementB
   m.className='cmodal';m.innerHTML='<div class="cbox"><div class="muted">Loading live data…</div></div>';
   try{const j=await fetch('https://api.dexscreener.com/latest/dex/tokens/'+ca).then(r=>r.json());const P=arr(j.pairs).filter(p=>String(p.baseToken&&p.baseToken.address).toLowerCase()===str(ca).toLowerCase());
     P.sort((a,b)=>(num(b.liquidity&&b.liquidity.usd)||0)-(num(a.liquidity&&a.liquidity.usd)||0));const p=P[0];
-    if(p){const T=p.txns||{},V=p.volume||{};LP[k]={mc:num(p.marketCap)||num(p.fdv)||0,liq:num(p.liquidity&&p.liquidity.usd)||0,t:Date.now()/1000,tx24:(num(T.h24&&T.h24.buys)||0)+(num(T.h24&&T.h24.sells)||0),sells24:num(T.h24&&T.h24.sells)||0,buys24:num(T.h24&&T.h24.buys)||0,tx1h:(num(T.h1&&T.h1.buys)||0)+(num(T.h1&&T.h1.sells)||0),vol24:num(V.h24)||0,vol1h:num(V.h1)||0,p}}else LP[k]={none:true,t:Date.now()/1000};
+    if(p)LP[k]=lpPair(p);else LP[k]={none:true,t:Date.now()/1000};
   }catch(e){}
   const v=LP[k]||{},p=v.p||{},T=p.txns||{},V=p.volume||{},PC=p.priceChange||{},[ok,why]=tradeable(v);
   const fr=arr(FRS&&FRS.all).find(r=>r.ca===ca)||arr(FRS&&FRS.live).find(r=>r.ca===ca);
@@ -376,7 +381,7 @@ function kpis(){
   ].map(([k,v,s])=>`<div class="kpi"><span>${esc(k)}</span><b>${esc(v)}</b>${s?`<small>${esc(s)}</small>`:''}</div>`).join('');
 }
 let lastView=null;
-function render(keep){setTimeout(lpRefresh,60);
+function render(keep){setTimeout(()=>lpRefresh(true),80);
   $('#chips').innerHTML=CH.map(c=>`<button class="${c===chain?'on':''}" data-c="${esc(c)}">${esc(c)}</button>`).join('');
   document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x.dataset.v===view));
   if(!lastLoad){$('#view').innerHTML='<div class="card empty">Loading the latest scan…</div>';return}
