@@ -618,3 +618,24 @@ F26:RH-d84b35|Robinhood|solo|B|Fresh-launch early trader (26 Dec sweep): early o
 F26:BSC-0602d5|BSC|solo|B|Fresh-launch early trader (26 Dec sweep): early on 2 legit fresh runners|2|0|811|1798250000|0x0602d5f0799e6cd09f77bfe2a0576eff4142cc2c:s|0
 F26:BASE-T1|Base|team|B|Fresh-launch trio FE-T1: bought GOOSE (Base) within 44s and SHAREHOLDER (Robinhood) within 5s, ~14 min after launch|2|0|0|1798250000|0x2e27296db73efa090c33823b0b637f031d1a1f97:m 0xd2e9d42f4e79e2c8e69b6d1398b118642621e5fb:m 0x476909429862312f6bf97c5e51c32c9224778015:m|0
 F26:RH-T1|Robinhood|team|B|Fresh-launch trio FE-T1: bought GOOSE (Base) within 44s and SHAREHOLDER (Robinhood) within 5s, ~14 min after launch|2|0|0|1798250000|0x2e27296db73efa090c33823b0b637f031d1a1f97:m 0xd2e9d42f4e79e2c8e69b6d1398b118642621e5fb:m 0x476909429862312f6bf97c5e51c32c9224778015:m|0
+N28:INK-f7b80b|Ink|solo|A|Ink early trader (28 Dec Ink study): first 70 on 4 Ink runners|4|0|0|1798487000|0xf7b80b9e2ff27c7edc61fbcdcfa12eca68fc483a:s|1
+N28:INK-T7539|Ink|team|A|Ink pair 0x6733 -> 0x7539 (funded link, same-second SIPHON buy)|3|0|0|1798487000|0x67337a62e42f0e021323d4feeec22ddf431aa8ae:f 0x753940862b86023f2b44ac046be75ef6c14e499e:m|1
+N28:INK-TF54E|Ink|team|A|Ink funded pair f54e -> 2e90 (same-block buys)|3|0|0|1798487000|0xf54e4edfc788a6362a2c3354682be473036249cd:f 0x2e90a1962232b1d0886e42f3b79a4cbedd63b2f5:m|1
+N28:INK-d3ffe2|Ink|solo|A|Ink early trader: SIPHON #16 and DAWN #37|2|0|5566|1798487000|0xd3ffe28c558298a755d59e74308b1a7672b08877:s|1
+N28:INK-091388|Ink|solo|A|Ink early buyer (watch only): SIPHON buyer #1 (+17 s, +$46,148 realized)|1|0|46148|1798487000|0x0913884467a77d3403655065afc5d0ee9b31fdcb:s|0
+N28:INK-6e69b4|Ink|solo|A|Ink early buyer (watch only): SIPHON #4 (+186 s, +$32,284 realized)|1|0|32284|1798487000|0x6e69b4158a18a4e0696fff60f5934b1d0ebf3110:s|0
+N28:INK-c21b14|Ink|solo|A|Ink early buyer (watch only): SIPHON #7 (+204 s, +$8,947 realized)|1|0|8947|1798487000|0xc21b1426b6f11171edd4ee839cb600a3342df34c:s|0
+N28:INK-7deee5|Ink|solo|A|Ink early buyer (watch only): SIPHON #5, MNTA #8, KINK #46|1|0|1985|1798487000|0x7deee50560a986af8719756a88f06b63bc500a83:s|0
+N28:INK-92939f|Ink|solo|A|Ink early buyer (watch only): ARC #47 and KINK #56 top holder|1|0|1622|1798487000|0x92939fa635310fafa8eae27e46a560cf82fde32b:s|0
+N28:INK-0f1a4a|Ink|solo|A|Ink early buyer (watch only): SIPHON #2 and DAWN #70|1|0|1499|1798487000|0x0f1a4a379b45084522c29db820be0af42c3ac519:s|0
+N28:XL-T3472|XLayer|team|A|X Layer KOL 0x3472 + funded wallet: first 70 on 9 X Layer runners|9|0|22200|1798487000|0x3472ccf6209925204b9cf352171ee150904fda7e:l 0x95b998b3ebc4c04fac037ff451144af5c90eda8f:m|1
+N28:XL-24bd6c|XLayer|solo|A|X Layer KOL 0x24bd (OK生活 #12)|5|0|4950|1798487000|0x24bd6c97ffe8696d2c35cd200823caf839e4bd66:s|1
+N28:XL-T154|XLayer|team|A|X Layer trio (same-second equal buys on 9 runners)|9|0|29800|1798487000|0x95e02ed458ba54fd640f5b3956ff4178aac809d5:m 0x2fc2a32f16d683038187b87e0409d122da6f17d4:m 0x5d243c02990b0078408aab267d729be7a10cee13:m|1
+N28:XL-c5c3f2|XLayer|solo|A|X Layer early trader (5 runners incl. OKAY #5)|5|0|8455|1798487000|0xc5c3f257d02821b3d3db23a04374abe6b3d06280:s|1
+N28:XL-T126|XLayer|team|A|X Layer pair (same-second buys, watch only)|4|0|15500|1798487000|0x33d5d40c6feaa822ef3d2ea34817cf42a89a6a8c:m 0xb08bab32f4a7de62a8723a7f9c0f993507cf23be:m|0
+N28:XL-T060f|XLayer|team|A|X Layer funder + child (watch only)|5|0|7144|1798487000|0x060fc56d0ca5a63d4f0c4fbf448fa9bac9f79694:f 0x7c366a131facfb1d1bb7e1861a93dad1200e93cb:m|0
+N28:XL-T8adb|XLayer|team|A|X Layer smart_degen pair 0x8adb -> 0x26b8 (watch only)|1|0|4946|1798487000|0x8adbbe4d868572e180c3f3f55d01e38d985722d4:f 0x26b871635d2725a962f2ca6d3705d3853756ddc5:m|0
+N28:XL-a0d353|XLayer|solo|A|X Layer trader (watch only): 量子猫 ~10 min after open (+$28K)|1|0|27965|1798487000|0xa0d35354b5d4f40ec82106e349fcb601cd0d3961:s|0
+N28:XL-c57271|XLayer|solo|A|X Layer trader (watch only): OK生活 #8 (+9 s, +$3,873)|1|0|11333|1798487000|0xc572712e60f9acfbfe88eee773d872ebd1370e25:s|0
+N28:XL-9a3521|XLayer|solo|A|X Layer trader (watch only): big 量子猫 win|1|0|18448|1798487000|0x9a35216211e70b9e786fa5d5c5e4e526d1267897:s|0
+N28:XL-e65ac4|XLayer|solo|A|X Layer trader (watch only): mostly 量子猫|1|0|12752|1798487000|0xe65ac4c67167d877469e20f60fa722a60eb8e25e:s|0

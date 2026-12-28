@@ -84,3 +84,11 @@ F26:RH-d84b35|win-watch|Early on 2 legit fresh launches: PEPE++ (Ethereum, 17 mi
 F26:BSC-0602d5|win-watch|Early on 2 legit fresh launches: 领头羊 (BSC, 24 min, entry $225,713, P/L $726), space (BSC, 13 min, entry $88,851, P/L $85); 30d realized $161.
 F26:BASE-T1|win-watch|Trio that bought GOOSE on Base within 44 s and SHAREHOLDER on Robinhood within 5 s, both about 14-15 min after launch; one wallet funds another. Watch only (2 of 3 have negative 30d).
 F26:RH-T1|win-watch|Trio that bought GOOSE on Base within 44 s and SHAREHOLDER on Robinhood within 5 s, both about 14-15 min after launch; one wallet funds another. Watch only (2 of 3 have negative 30d).
+N28:INK-f7b80b|pick|Ink: early (first 70) on 4 of 8 Ink runners with full history: SIPHON +456 s, DAWN +118 s, ARC +70 s, MNTA; 9.6 ETH wallet.
+N28:INK-T7539|pick|Ink: 0x6733 funded 0x7539; both bought SIPHON in its first 10 min (same second); 0x7539 also early on ARC (+34 s) and KINK.
+N28:INK-TF54E|pick|Ink: f54e funded 2e90; same-block 0.2 ETH SIPHON buys at ~$92K MC (now $930K); KINK #4/#5 still top holders; ARC +31 s. GMGN tags smart_degen.
+N28:INK-d3ffe2|pick|Ink: SIPHON #16 (+366 s, +$4,124 realized) and DAWN #37 (+89 s, +$1,442, top holder).
+N28:XL-T3472|pick|X Layer: early (first 70) on 9 of 21 runners in 7 days; X Layer +$13.4K and +$8.8K; same addresses BSC +$383K and +$89K all-time (GMGN).
+N28:XL-24bd6c|pick|X Layer: OK生活 buyer #12 at $2,782 MC (+38 s) -> +$3,640; GMGN kol / launchpad_smart; BSC +$269K, Base +$80K all-time.
+N28:XL-T154|pick|X Layer: 3 wallets buying the same size in the same second, first 70 on 9 runners incl. OK生活 at ~$6-7K MC; X Layer +$29.8K combined; 0x95e0 BSC +$123.5K.
+N28:XL-c5c3f2|pick|X Layer: early on 5 runners incl. OKAY #5; X Layer +$8,455, BSC +$61.6K, Base +$8K all-time.
