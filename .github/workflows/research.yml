@@ -1,6 +1,11 @@
 name: research
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      chains:
+        description: 'Chains as a JSON list, e.g. ["Ink","XLayer"] (empty = the five original chains)'
+        required: false
+        default: ''
 permissions:
   contents: write
 concurrency:
@@ -13,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        chain: [Solana, BSC, Base, Ethereum, Robinhood]
+        chain: ${{ fromJSON(inputs.chains != '' && inputs.chains || '["Solana","BSC","Base","Ethereum","Robinhood"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
