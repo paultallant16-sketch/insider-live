@@ -433,6 +433,20 @@ def token_extra(info):
 # ---------------------------------------------------------------- is this a real, tradable coin?
 SAFE_TTL = 6 * 3600
 RISK_TOK = {}           # 'chain|ca' -> reasons found this pass (KOL dump ring active, insiders dumping sent tokens)
+_BLOCK = {'t': 0, 'coins': {}}
+
+
+def blocked_coins():
+    """docs/blocked.json: coins blocked after a manual audit ('chain|ca' -> reason). Re-read every 5 min so the fast
+    watcher picks up new blocks without a restart. A blocked coin never raises an alert (Dec 29 audit)."""
+    if time.time() - _BLOCK['t'] > 300:
+        _BLOCK['t'] = time.time()
+        try:
+            with open(os.path.join(ROOT, 'docs', 'blocked.json')) as f:
+                _BLOCK['coins'] = (json.load(f) or {}).get('coins') or {}
+        except Exception:
+            pass
+    return _BLOCK['coins']
 WARN_TOK = {}           # 'chain|ca' -> softer warnings shown on the token (a flagged team is buying it)
 SAFE_CALLS = [0]
 
@@ -481,6 +495,8 @@ def tradable(info, sf, strict=True, key=None):
         # (most coins start that small), nor are coins that really trade when liquidity is under $10K or on Robinhood
         # (GT shows live Robinhood pools at $0-5 of liquidity with 25%+ of their market cap traded a day).
         why.append(f'fake market cap: {mc / liq:.0f}x its liquidity')
+    if key and blocked_coins().get(key):
+        why.append('blocked after audit: ' + str(blocked_coins()[key])[:80])
     if key and RISK_TOK.get(key):              # .get: the fast watcher rebuilds RISK_TOK from another thread
         why.extend(RISK_TOK.get(key) or [])
     if key and '|' in key:
@@ -538,7 +554,7 @@ def faded(info, ref_mc=None):
     return bool(hi and (not mc or mc < 0.4 * hi))
 
 
-REAL_SCAM = ('honeypot', 'creator can freeze', 'creator can mint', 'fake market cap', 'liquidity pulled',
+REAL_SCAM = ('honeypot', 'creator can freeze', 'creator can mint', 'fake market cap', 'liquidity pulled', 'blocked after audit',
              'market cap far above liquidity')
 
 
