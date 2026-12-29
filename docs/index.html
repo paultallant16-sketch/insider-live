@@ -218,7 +218,7 @@ const gmgn=(c,ca)=>esc(`https://gmgn.ai/${net(GM,c)}/token/${encodeURIComponent(
 /* ---- LIVE market caps (Dec 28, user: "everything raw, live, 100% correct"): every MC-now on the page is filled
    straight from DexScreener in your browser and refreshed every 20 s. "live" = fetched just now; "no liquidity" =
    under $1K in the pool, so the price is not real; "not trading" = no DEX pool exists right now. ---- */
-const LPtried=new Set(),LP={},DSC={Solana:'solana',Ethereum:'ethereum',Base:'base',BSC:'bsc',Robinhood:'robinhood',Ink:'ink'};let lpRun=false;
+const HOLD={},LPtried=new Set(),LP={},DSC={Solana:'solana',Ethereum:'ethereum',Base:'base',BSC:'bsc',Robinhood:'robinhood',Ink:'ink'};let lpRun=false;
 function lpKey(c,ca){return str(c)+'|'+str(ca)}
 function tradeable(v){if(!v||v.none)return[false,'no DEX pool'];if(v.farm)return[false,v.farm];if((v.tx24||0)<10)return[false,'no trades in 24h'];if((v.sells24||0)<5)return[false,'almost no sells (possible honeypot)'];
   if(v.liq!=null&&v.liq<1000)return[false,'no liquidity (price not real)'];if(v.liq!=null&&v.liq<8000)return[false,'liquidity under $8K (too thin to trade)'];if((v.buys24||0)>50&&(v.sells24||0)<0.08*(v.buys24||0))return[false,'one-way buying: '+(v.sells24||0)+' sells vs '+v.buys24+' buys (possible honeypot / fake volume)'];if(v.liq!=null&&v.mc>40*v.liq)return[false,'fake market cap: '+Math.round(v.mc/v.liq)+'x its liquidity (could not sell)'];if(v.liq==null&&v.mc>100*Math.max(v.vol24||0,1))return[false,'MC not backed by trading (price not real)'];if((v.vol24||0)<3000)return[false,'under $3K volume in 24h'];return[true,'']}
@@ -285,7 +285,14 @@ function lpFarm(){const now=Date.now(),by={};for(const [k,v] of Object.entries(L
   for(const L of Object.values(by)){const nw=L.filter(([k,v])=>v.p.pairCreatedAt&&now-v.p.pairCreatedAt<12*3600e3&&(v.tx24||0)>=20);
     nw.forEach(([k,v])=>{const twins=nw.filter(([k2,w])=>k2!==k&&Math.abs((w.tx24||0)-(v.tx24||0))<=Math.max(8,0.04*v.tx24)&&Math.abs((w.sells24||0)-(v.sells24||0))<=Math.max(6,0.05*v.sells24)&&w.mc<=1.6*v.mc&&v.mc<=1.6*w.mc).length;if(twins>=3)v.farm='clone farm: '+(twins+1)+' new coins with identical trading (bot launches)'});
     const sym={};L.forEach(([k,v])=>{const s=String(v.p.baseToken&&v.p.baseToken.symbol||'').toUpperCase();if(!s)return;(sym[s]=sym[s]||[]).push(v)});
-    Object.entries(sym).forEach(([s,A])=>{if(A.length<2)return;A.sort((a,b)=>(b.mc||0)-(a.mc||0));A.slice(1).forEach(v=>{if(!v.farm)v.farm='copycat: '+A.length+' coins named '+s+' on this chain (only the biggest is shown)'})})}}
+    Object.entries(sym).forEach(([s,A])=>{if(A.length<2)return;A.sort((a,b)=>(b.mc||0)-(a.mc||0));A.slice(1).forEach(v=>{if(!v.farm)v.farm='copycat: '+A.length+' coins named '+s+' on this chain (only the biggest is shown)'})})}
+  for(const [k,h] of Object.entries(HOLD)){const v=LP[k];if(!v||v.none||v.farm)continue;if(h.hp)v.farm='honeypot (GeckoTerminal)';else if(h.n!=null&&h.n<50)v.farm='only '+h.n+' holders (not a real market)'}}
+/* Dec 29 audit (user: "16 holders also clear sign"): holder count + honeypot flag for every coin on screen, fetched one at a time in the
+   background from GeckoTerminal (rate limit), so a coin with under 50 holders or a honeypot flag drops off within a couple of minutes. */
+async function holdLoop(){try{if(document.hidden)return;const k=[...document.querySelectorAll('[data-lp]')].map(e=>e.dataset.lp).find(k=>!HOLD[k]&&LP[k]&&!LP[k].none&&GTN[k.slice(0,k.indexOf('|'))]);if(!k)return;
+  const c=k.slice(0,k.indexOf('|')),ca=k.slice(k.indexOf('|')+1);const r=await fetch(`https://api.geckoterminal.com/api/v2/networks/${GTN[c]}/tokens/${ca}/info`);if(r.status===429)return;
+  const a=r.ok?(((await r.json()).data||{}).attributes||{}):{};const h=a.holders||{};HOLD[k]={n:num(h.count),hp:a.is_honeypot===true||a.is_honeypot==='yes'};lpFarm();lpPaint()}catch(e){}}
+setInterval(holdLoop,3000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)lpRefresh()});
 setInterval(lpRefresh,20000);
 /* ---- 🔎 Full coin analysis (Dec 28, user): who of ours bought, when, size, MC; live market; tradeable verdict ---- */
