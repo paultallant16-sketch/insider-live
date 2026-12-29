@@ -218,7 +218,7 @@ const gmgn=(c,ca)=>esc(`https://gmgn.ai/${net(GM,c)}/token/${encodeURIComponent(
 /* ---- LIVE market caps (Dec 28, user: "everything raw, live, 100% correct"): every MC-now on the page is filled
    straight from DexScreener in your browser and refreshed every 20 s. "live" = fetched just now; "no liquidity" =
    under $1K in the pool, so the price is not real; "not trading" = no DEX pool exists right now. ---- */
-const LP={},DSC={Solana:'solana',Ethereum:'ethereum',Base:'base',BSC:'bsc',Robinhood:'robinhood',Ink:'ink'};let lpRun=false;
+const LPtried=new Set(),LP={},DSC={Solana:'solana',Ethereum:'ethereum',Base:'base',BSC:'bsc',Robinhood:'robinhood',Ink:'ink'};let lpRun=false;
 function lpKey(c,ca){return str(c)+'|'+str(ca)}
 function tradeable(v){if(!v||v.none)return[false,'no DEX pool'];if(v.farm)return[false,v.farm];if((v.tx24||0)<10)return[false,'no trades in 24h'];if((v.sells24||0)<5)return[false,'almost no sells (possible honeypot)'];
   if(v.liq!=null&&v.liq<1000)return[false,'no liquidity (price not real)'];if(v.liq!=null&&v.liq<8000)return[false,'liquidity under $8K (too thin to trade)'];if((v.buys24||0)>50&&(v.sells24||0)<0.08*(v.buys24||0))return[false,'one-way buying: '+(v.sells24||0)+' sells vs '+v.buys24+' buys (possible honeypot / fake volume)'];if(v.liq!=null&&v.mc>40*v.liq)return[false,'fake market cap: '+Math.round(v.mc/v.liq)+'x its liquidity (could not sell)'];if(v.liq==null&&v.mc>100*Math.max(v.vol24||0,1))return[false,'MC not backed by trading (price not real)'];if((v.vol24||0)<3000)return[false,'under $3K volume in 24h'];return[true,'']}
@@ -233,7 +233,8 @@ function lpPaint(){
   document.querySelectorAll('[data-lp]').forEach(e=>{const v=LP[e.dataset.lp];if(v)e.innerHTML=lmcTxt(v,num(e.dataset.fb))});
   // Dec 29 (user: "why are we still showing scams, block them out"): on every board, a row whose coin fails the live check (fake market cap, drained /
   // no pool, no trades, one-way buying, clone farm, copycat, under $8K liquidity) is hidden, unless "show scams" is on. The live strip and the analysis panel still show it, labelled.
-  if(!showRisky)document.querySelectorAll('[data-lp]').forEach(e=>{if(e.closest('#live,.cbox'))return;const v=LP[e.dataset.lp];if(!v)return;if(!tradeable(v)[0]){const r=e.closest('tr,.fcard,.pick,.tok,.card,.sig,li,.hs,.hero');if(r)r.style.display='none'}});
+  document.querySelectorAll('[data-lphid]').forEach(r=>{r.style.display='';r.removeAttribute('data-lphid')});   // re-judge every paint: rows come back once verified
+  if(!showRisky)document.querySelectorAll('[data-lp]').forEach(e=>{if(e.closest('#live,.cbox'))return;const k=e.dataset.lp,v=LP[k];if(v?tradeable(v)[0]:!LPtried.has(k))return;const r=e.closest('tr,.fcard,.pick,.tok,.card,.sig,li,.hs,.hero');if(r&&r.style.display!=='none'){r.style.display='none';r.setAttribute('data-lphid','1')}});   // fails the live check, or we tried and could not verify it
   document.querySelectorAll('[data-lpx]').forEach(e=>{const v=LP[e.dataset.lpx],b=num(e.dataset.buy);if(!v)return;if(v.mc&&b&&tradeable(v)[0]){const x=v.mc/b;e.innerHTML=`<b class="${x>=1?'up':'down'}">${fx(x)}</b>`}else e.innerHTML='<span class="muted">—</span>'});
   document.querySelectorAll('[data-lpl]').forEach(e=>{const v=LP[e.dataset.lpl];if(v)e.innerHTML=v.none?'—':v.liq==null?'<span class="muted" title="This pool type (e.g. Uniswap v4) does not report liquidity; trades and volume are checked instead">not reported</span>':usd(v.liq)});
   document.querySelectorAll('[data-lps]').forEach(e=>{const v=LP[e.dataset.lps],b=num(e.dataset.buy),pk=num(e.dataset.pk);if(!v)return;
@@ -265,7 +266,7 @@ function lpPick(pairs,ca,want){const c=str(ca).toLowerCase();let best=null,any=n
 async function lpRefresh(force){if(lpRun||(document.hidden&&!force))return;
   const ks=new Set();document.querySelectorAll('[data-lp],[data-lpx],[data-lpl],[data-lps]').forEach(e=>ks.add(e.dataset.lp||e.dataset.lpx||e.dataset.lpl||e.dataset.lps));
   const t0=Date.now()/1000,need=[...ks].filter(k=>!LP[k]||t0-LP[k].t>18);if(!need.length){lpPaint();return}
-  lpRun=true;try{const by={};need.forEach(k=>{const c=k.slice(0,k.indexOf('|'));(by[c]=by[c]||[]).push(k)});const miss=[];
+  lpRun=true;try{const by={};need.forEach(k=>{LPtried.add(k);const c=k.slice(0,k.indexOf('|'));(by[c]=by[c]||[]).push(k)});const miss=[];
     for(const [c,K] of Object.entries(by)){const dc=DSC[c];if(!dc){miss.push(...K);continue}for(let i=0;i<K.length;i+=20){const part=K.slice(i,i+20);
       try{const j=await fetch(`https://api.dexscreener.com/tokens/v1/${dc}/`+part.map(k=>k.slice(k.indexOf('|')+1)).join(',')).then(r=>r.json());
         part.forEach(k=>{const p=lpPick(j,k.slice(k.indexOf('|')+1),dc);if(p)LP[k]=lpPair(p);else miss.push(k)})}catch(e){}
