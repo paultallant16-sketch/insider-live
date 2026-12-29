@@ -233,7 +233,7 @@ function lpPaint(){
   document.querySelectorAll('[data-lp]').forEach(e=>{const v=LP[e.dataset.lp];if(v)e.innerHTML=lmcTxt(v,num(e.dataset.fb))});
   // Dec 29 (user: "why are we still showing scams, block them out"): on every board, a row whose coin the live check calls a
   // fake market cap or a drained pool is hidden, unless "show scams" is on. The live strip and the analysis panel still show it, labelled.
-  if(!showRisky)document.querySelectorAll('[data-lp]').forEach(e=>{if(e.closest('#live,.cbox'))return;const v=LP[e.dataset.lp];if(!v||v.none)return;const w=tradeable(v)[1]||'';if(/fake market cap|no liquidity|not backed/.test(w)){const r=e.closest('tr,.fcard,.pick,.card,.sig,li,.hs,.hero');if(r)r.style.display='none'}});
+  if(!showRisky)document.querySelectorAll('[data-lp]').forEach(e=>{if(e.closest('#live,.cbox'))return;const v=LP[e.dataset.lp];if(!v||v.none)return;const w=tradeable(v)[1]||'';if(/fake market cap|no liquidity|not backed/.test(w)){const r=e.closest('tr,.fcard,.pick,.tok,.card,.sig,li,.hs,.hero');if(r)r.style.display='none'}});
   document.querySelectorAll('[data-lpx]').forEach(e=>{const v=LP[e.dataset.lpx],b=num(e.dataset.buy);if(!v)return;if(v.mc&&b&&tradeable(v)[0]){const x=v.mc/b;e.innerHTML=`<b class="${x>=1?'up':'down'}">${fx(x)}</b>`}else e.innerHTML='<span class="muted">—</span>'});
   document.querySelectorAll('[data-lpl]').forEach(e=>{const v=LP[e.dataset.lpl];if(v)e.innerHTML=v.none?'—':v.liq==null?'<span class="muted" title="This pool type (e.g. Uniswap v4) does not report liquidity; trades and volume are checked instead">not reported</span>':usd(v.liq)});
   document.querySelectorAll('[data-lps]').forEach(e=>{const v=LP[e.dataset.lps],b=num(e.dataset.buy),pk=num(e.dataset.pk);if(!v)return;
