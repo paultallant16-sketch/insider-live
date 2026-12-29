@@ -470,7 +470,7 @@ def tradable(info, sf, strict=True, key=None):
             why.append('liquidity unknown')
     elif liq < 10_000:
         why.append('liquidity under $10K')
-    elif mc and mc > 100 * liq:
+    elif mc and mc > 40 * liq:
         why.append('market cap far above liquidity')
     vol, ch = info.get('vol24'), str(key or '').split('|', 1)[0]
     if liq and mc and mc >= FAKE_NOLIQ_MC and mc > FAKE_MC_X * liq \
@@ -508,7 +508,7 @@ def tradable(info, sf, strict=True, key=None):
 # moment we saw it, and only real scam signals count against it. A coin whose liquidity was fine once and is low now
 # is 'died' (pumped then faded): shown as info, never as a scam.
 LIQ_WHY = ('liquidity unknown', 'liquidity under $10K', 'market cap far above liquidity')
-FAKE_MC_X = 150        # market cap over 150x the best liquidity we ever saw: a fake market cap
+FAKE_MC_X = 40         # market cap over 40x the best liquidity we ever saw: a fake market cap (was 150x; Dec 29 QTC 128x)
 RUG_WHY = 'liquidity pulled within an hour of launch (instant rug)'
 FAKE_THIN_VOL = 20       # ... and under 1/20 of the market cap traded a day: thin enough to be printed
 FAKE_NOLIQ_MC = 100_000  # liquidity unknown / $0: a market cap this big ...
@@ -2434,6 +2434,8 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
             health = 'rugged'
         elif mc < 5000 or liq < 1000:
             health = 'dead'
+        elif mc > 40 * liq and not liq_unknown:
+            health = 'fake MC'                        # Dec 29: QTC $5.4M on $42K liquidity (128x): nobody could sell into that
         else:
             health = 'thin'                           # priced but thin / odd liquidity: not trusted for peaks
         f0 = ff.get(c['key'])
