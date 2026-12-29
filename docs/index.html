@@ -271,7 +271,7 @@ async function lpRefresh(force){if(lpRun||(document.hidden&&!force))return;
         part.forEach(k=>{const p=lpPick(j,k.slice(k.indexOf('|')+1),dc);if(p)LP[k]=lpPair(p);else miss.push(k)})}catch(e){}
       await new Promise(r=>setTimeout(r,250))}}
     const mb={};miss.forEach(k=>{const c=k.slice(0,k.indexOf('|'));(mb[c]=mb[c]||[]).push(k)});const miss2=[];   // second source: GeckoTerminal
-    for(const [c,K] of Object.entries(mb)){const L=await gtFill(c,K);L.forEach(k=>{if(DSC[c])miss2.push(k);else LP[k]={none:true,t:Date.now()/1000}})}
+    for(const [c,K] of Object.entries(mb)){const L=await gtFill(c,K);if(DSC[c])K.forEach(k=>{if(!LP[k]||LP[k].t<t0)miss2.push(k)});else L.forEach(k=>{LP[k]={none:true,t:Date.now()/1000}})}   // GeckoTerminal rate-limited: DexScreener still double-checks
     miss2.slice(40).forEach(k=>{LP[k]={none:true,t:Date.now()/1000}});   // missed by DexScreener's batch AND GeckoTerminal: no pool
     for(const k of miss2.slice(0,40)){const ca=k.slice(k.indexOf('|')+1);   // double-check one by one before calling it "not trading"
       try{const j=await fetch('https://api.dexscreener.com/latest/dex/tokens/'+ca).then(r=>r.json());const p=lpPick(j.pairs,ca,DSC[k.slice(0,k.indexOf('|'))]);LP[k]=p?lpPair(p):{none:true,t:Date.now()/1000}}catch(e){}
