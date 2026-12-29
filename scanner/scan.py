@@ -517,6 +517,24 @@ def tradable(info, sf, strict=True, key=None):
     return (not why), why
 
 
+def safe_book(frb, st, budget=24):
+    """docs/data/safe.json: holders / top10 / honeypot for coins the site shows, from the 6h GeckoTerminal cache.
+    The site hides a coin with under 50 holders or a honeypot flag (Dec 29 user: "check every coin"). Checking from
+    the scanner means the page no longer waits on the browser's own rate-limited GeckoTerminal calls."""
+    budget += SAFE_CALLS[0]                          # its own 24 calls on top of what this pass already used
+    if frb:
+        for r in (frb.get('live') or []) + (frb.get('hits') or []):
+            if left() < 25:
+                break
+            if r.get('chain') in GT_NET and r.get('ca'):
+                safety(r['chain'], r['ca'], st, budget=budget)
+    out = {}
+    for k, v in (st.get('safe') or {}).items():
+        if NOW - (v.get('at') or 0) < 24 * 3600 and (v.get('holders') is not None or v.get('honeypot') is not None):
+            out[k] = dict(n=v.get('holders'), hp=v.get('honeypot') is True, top10=v.get('top10'))
+    save(os.path.join(OUT, 'safe.json'), dict(updated=NOW, coins=out))
+
+
 # ---------------------------------------------------------------- real scam, or pumped and died?
 # User rule (Dec 24): "just because a coin pumped fast and is now dead is the majority of how coins go, so don't rule
 # them out, only real scam tokens". tradable() looks at the token NOW (right for a buy decision at buy / alert time);
@@ -3833,6 +3851,7 @@ def main():
         c['x5'] += top / e >= 5
         c['teams'].add(kk.split('|', 1)[0])
     scorecard = {c: dict(n=v['n'], x15=v['x15'], x2=v['x2'], x5=v['x5'], teams=len(v['teams'])) for c, v in card.items()}
+    frb = None
     if left() > 20:                                  # cheap: one DexScreener call per 30 coins, within its own budget
         try:
             frb = fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=max(8, min(35, left() - 15)))
@@ -3840,6 +3859,10 @@ def main():
                 save(os.path.join(OUT, 'fresh.json'), frb)
         except Exception as e:
             ERRORS.append(f'fresh book: {type(e).__name__} {str(e)[:80]}')
+    try:                                             # Dec 29: holder/honeypot check for every coin the site shows
+        safe_book(frb if left() > 20 else None, st)
+    except Exception as e:
+        ERRORS.append(f'safe book: {type(e).__name__} {str(e)[:80]}')
     trusted = {g for g in alert_ids                  # after we could get in, their tokens kept running often enough
                if (((peak.get(g) or {}).get('n', 0) >= 5 and (peak[g]['x2'] >= 0.25 or peak[g]['med'] >= 0.5))
                    or copy_ok(copy.get(g)))
