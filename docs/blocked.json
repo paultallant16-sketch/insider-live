@@ -1,0 +1,24 @@
+{
+"note": "Coins blocked after the 29 Dec audit (GMGN + DexScreener checks). chain|ca -> reason.",
+"updated": "2026-12-29T04:00Z",
+"coins": {
+"Robinhood|0x54e09ad33f7aaec354d00363f42776fcd6e4fb8e": "liquidity pulled ($1), no trades",
+"Robinhood|0x68ceb3d3b3cd39cf2f21db41f7a952520e43a0bb": "honeypot (GMGN), trading stopped",
+"Robinhood|0xbcf2f60bffaa5ccb19a5897ac66daa0955ca8014": "liquidity drained ($0)",
+"Robinhood|0x0fc29af604b800b8930bfba2a4784556d5c894f1": "only 7 holders, wash trading",
+"Robinhood|0x7f1b5364b8cd3ac7e0f0c706338debec9a151e18": "only 14 holders, serial deployer",
+"Ethereum|0x72b3a63e467d71d4fe0e4535b64a5deff174ff1b": "1 holder, $0 liquidity",
+"Ethereum|0x6c236a264f070a584525f60b243b96e490083ce6": "honeypot: owner can raise sell fee to block selling",
+"Solana|14DSg5KWcRSrihZpWtAA3poaupuJDxtEFFRLMhpRpump": "dead, 17 holders",
+"Solana|nAmfrfH1dedvjddZZrB97R9xKkarArHFJVaK2uWpump": "liquidity under $8K, bundled (25.8%)",
+"Solana|AW955Nx5uWK9dnjXFAshcY4MwTZ8awxGnaEKCQj5pump": "one address split supply to 49 top holders, fake volume",
+"Solana|HhZSP92V6iBg1MMetq8zGMMxsKMKUMab2z9t4yBa3dq7": "dead, 12 holders, spam deployer",
+"XLayer|0xb12ff887d19aade54eac43d512b20cf2f43da39b": "liquidity under $8K, 125 holders",
+"BSC|0x40f4c1e7b9cd08e96d5a5d1667eb008a1d257777": "one owner contract holds 50% of supply",
+"BSC|0x98c1fc3ec09ff4a1f68eb27b1d5ecca101d47777": "insiders hold 65.7% of supply",
+"BSC|0x519be6a387fa478e7e24fb33c4da103deb767777": "fake one-way buying (dust buys), dev team cashed out",
+"BSC|0xca52000000000000000000a7a91a125849a47777": "copycat of 币安人生",
+"BSC|0x9a289c668d821d0fd3315749d29a60a20b937777": "bundled launch, snipers hold ~22%",
+"Ink|0x43992cf25bc48254bb9253ec8c79f7d7b158b7cf": "only 13 holders, GMGN risk alert"
+}
+}

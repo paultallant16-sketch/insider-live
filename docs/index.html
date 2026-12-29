@@ -218,6 +218,7 @@ const gmgn=(c,ca)=>esc(`https://gmgn.ai/${net(GM,c)}/token/${encodeURIComponent(
 /* ---- LIVE market caps (Dec 28, user: "everything raw, live, 100% correct"): every MC-now on the page is filled
    straight from DexScreener in your browser and refreshed every 20 s. "live" = fetched just now; "no liquidity" =
    under $1K in the pool, so the price is not real; "not trading" = no DEX pool exists right now. ---- */
+let BLOCKED={};fetch('blocked.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():{}).then(x=>{BLOCKED=(x&&x.coins)||{};lpFarm();lpPaint()}).catch(()=>{});   // coins blocked after a manual audit
 const HOLD={},LPtried=new Set(),LP={},DSC={Solana:'solana',Ethereum:'ethereum',Base:'base',BSC:'bsc',Robinhood:'robinhood',Ink:'ink'};let lpRun=false;
 function lpKey(c,ca){return str(c)+'|'+str(ca)}
 function tradeable(v){if(!v||v.none)return[false,'no DEX pool'];if(v.farm)return[false,v.farm];if((v.tx24||0)<10)return[false,'no trades in 24h'];if((v.sells24||0)<5)return[false,'almost no sells (possible honeypot)'];
@@ -286,6 +287,7 @@ function lpFarm(){const now=Date.now(),by={};for(const [k,v] of Object.entries(L
     nw.forEach(([k,v])=>{const twins=nw.filter(([k2,w])=>k2!==k&&Math.abs((w.tx24||0)-(v.tx24||0))<=Math.max(8,0.04*v.tx24)&&Math.abs((w.sells24||0)-(v.sells24||0))<=Math.max(6,0.05*v.sells24)&&w.mc<=1.6*v.mc&&v.mc<=1.6*w.mc).length;if(twins>=3)v.farm='clone farm: '+(twins+1)+' new coins with identical trading (bot launches)'});
     const sym={};L.forEach(([k,v])=>{const s=String(v.p.baseToken&&v.p.baseToken.symbol||'').toUpperCase();if(!s)return;(sym[s]=sym[s]||[]).push(v)});
     Object.entries(sym).forEach(([s,A])=>{if(A.length<2)return;A.sort((a,b)=>(b.mc||0)-(a.mc||0));A.slice(1).forEach(v=>{if(!v.farm)v.farm='copycat: '+A.length+' coins named '+s+' on this chain (only the biggest is shown)'})})}
+  for(const [k,why] of Object.entries(BLOCKED)){const v=LP[k];if(v&&!v.none)v.farm='blocked after audit: '+why}
   for(const [k,h] of Object.entries(HOLD)){const v=LP[k];if(!v||v.none||v.farm)continue;if(h.hp)v.farm='honeypot (GeckoTerminal)';else if(h.n!=null&&h.n<50)v.farm='only '+h.n+' holders (not a real market)'}}
 /* Dec 29 audit (user: "16 holders also clear sign"): holder count + honeypot flag for every coin on screen, fetched one at a time in the
    background from GeckoTerminal (rate limit), so a coin with under 50 holders or a honeypot flag drops off within a couple of minutes. */
