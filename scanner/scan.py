@@ -530,9 +530,11 @@ def faded(info, ref_mc=None):
     liq, mc = info.get('liq'), info.get('mc')
     if liq is None or not (liq < 10_000 or (mc and mc > 100 * liq)):
         return False
+    hi = max(info.get('peak') or 0, ref_mc or 0)
+    if hi and mc and mc >= 0.5 * hi:
+        return False      # still near its high: a thin pool, not a dead coin (Dec 29: CLANK +279% was shown 'died')
     if (info.get('liq_max') or 0) >= 10_000:
         return True
-    hi = max(info.get('peak') or 0, ref_mc or 0)
     return bool(hi and (not mc or mc < 0.4 * hi))
 
 
