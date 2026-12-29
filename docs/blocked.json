@@ -1,6 +1,6 @@
 {
 "note": "Coins blocked after the 29 Dec audit (GMGN + DexScreener checks). chain|ca -> reason.",
-"updated": "2026-12-29T04:00Z",
+"updated": "2026-12-29T04:15Z",
 "coins": {
 "Robinhood|0x54e09ad33f7aaec354d00363f42776fcd6e4fb8e": "liquidity pulled ($1), no trades",
 "Robinhood|0x68ceb3d3b3cd39cf2f21db41f7a952520e43a0bb": "honeypot (GMGN), trading stopped",
@@ -19,6 +19,8 @@
 "BSC|0x519be6a387fa478e7e24fb33c4da103deb767777": "fake one-way buying (dust buys), dev team cashed out",
 "BSC|0xca52000000000000000000a7a91a125849a47777": "copycat of 币安人生",
 "BSC|0x9a289c668d821d0fd3315749d29a60a20b937777": "bundled launch, snipers hold ~22%",
-"Ink|0x43992cf25bc48254bb9253ec8c79f7d7b158b7cf": "only 13 holders, GMGN risk alert"
+"Ink|0x43992cf25bc48254bb9253ec8c79f7d7b158b7cf": "only 13 holders, GMGN risk alert",
+"XLayer|0x7c89f5e63d3ee8464ecdeee522215078d1a4d708": "only 44 holders, contract not renounced",
+"Robinhood|0xbf0231d37803e4fdd588d415b4768f3e3803b2a2": "only 46 holders (FEFE)"
 }
 }

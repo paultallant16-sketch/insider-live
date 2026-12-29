@@ -218,6 +218,7 @@ const gmgn=(c,ca)=>esc(`https://gmgn.ai/${net(GM,c)}/token/${encodeURIComponent(
 /* ---- LIVE market caps (Dec 28, user: "everything raw, live, 100% correct"): every MC-now on the page is filled
    straight from DexScreener in your browser and refreshed every 20 s. "live" = fetched just now; "no liquidity" =
    under $1K in the pool, so the price is not real; "not trading" = no DEX pool exists right now. ---- */
+j('safe.json').then(x=>{if(x&&x.coins){for(const [k,v] of Object.entries(x.coins))if(!HOLD[k])HOLD[k]={n:v.n,hp:!!v.hp};lpFarm();lpPaint()}});   // holder/honeypot checks done by the scanner
 let BLOCKED={};fetch('blocked.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():{}).then(x=>{BLOCKED=(x&&x.coins)||{};lpFarm();lpPaint()}).catch(()=>{});   // coins blocked after a manual audit
 const HOLD={},LPtried=new Set(),LP={},DSC={Solana:'solana',Ethereum:'ethereum',Base:'base',BSC:'bsc',Robinhood:'robinhood',Ink:'ink'};let lpRun=false;
 function lpKey(c,ca){return str(c)+'|'+str(ca)}
