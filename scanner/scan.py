@@ -2662,7 +2662,7 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
     n_chk = 0
     for key, f in sorted(ff.items(), key=lambda kv: -kv[1]['ts']):
         ch = key.split('|', 1)[0]
-        if f.get('chk') in (1, 'paid') or ch not in EVM or not f.get('tx') or not f.get('usd0') or n_chk >= 8 or left() < 70 \
+        if f.get('chk') in (1, 'paid') or ch not in EVM or not f.get('tx') or not f.get('usd0') or n_chk >= 8 or left() < 35 \
                 or time.time() > t_end - 0.6 * budget_s:   # leaves most of the budget for the price refresh
             continue
         n_chk += 1
