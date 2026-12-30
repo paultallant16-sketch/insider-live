@@ -579,17 +579,24 @@ def cpk_sample(st, tokens, want):
             _stair_add(cpk.setdefault(k, dict(at=0, stair=[]))['stair'], NOW, mc)
 
 
+WANT_TIER = {}
+
+
 def board_want():
     """{coin key: earliest base ts} for every coin on the fresh / alerts / hot / signals boards (last pass's files)."""
     want = {}
+    WANT_TIER.clear()
 
-    def w(chain, ca, ts):
+    def w(chain, ca, ts, tier=2):
         if chain and ca and ts and NOW - ts < 7 * 86400:
             k = f'{chain}|{ca}'
             want[k] = min(want.get(k) or ts, ts)
+            WANT_TIER[k] = min(WANT_TIER.get(k, 9), tier)
     fr = load(os.path.join(OUT, 'fresh.json'), {})
-    for r in fr.get('live', []) + fr.get('hits', []) + [r for r in fr.get('all', []) if r.get('health') in ('live', 'thin')]:
-        w(r.get('chain'), r.get('ca'), (r.get('first') or {}).get('ts'))   # dead / rugged / no-pool coins are hidden
+    for r in fr.get('live', []) + fr.get('hits', []):
+        w(r.get('chain'), r.get('ca'), (r.get('first') or {}).get('ts'), 0)   # the fresh board's cards first
+    for r in [r for r in fr.get('all', []) if r.get('health') in ('live', 'thin')]:
+        w(r.get('chain'), r.get('ca'), (r.get('first') or {}).get('ts'), 1)   # dead / rugged / no-pool coins are hidden
     for r in load(os.path.join(OUT, 'alerts.json'), {}).get('rows', [])[:200]:
         w(r.get('chain'), r.get('ca'), r.get('first_alert'))
     for r in load(os.path.join(OUT, 'hot.json'), {}).get('rows', [])[:200]:
@@ -627,11 +634,11 @@ def cpeaks(st, tokens, want, budget=16, alive=None):
         tk = tokens.get(k) or {}
         if not tk.get('pool') or k.split('|', 1)[0] not in GT_NET:
             continue
-        due.append((bool(row.get('at')), -since, k, since))
+        due.append((bool(row.get('at')), WANT_TIER.get(k, 2), -since, k, since))
     due.sort()
     done = 0
     t_end = time.time() + 40
-    for _, _, k, since in due:
+    for _, _, _, k, since in due:
         if done >= budget or (alive() if alive else (left() >= 60 and time.time() <= t_end)) is False:
             break
         chain, ca = k.split('|', 1)
