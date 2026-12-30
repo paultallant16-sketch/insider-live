@@ -3256,12 +3256,9 @@ class CandleWorker(threading.Thread):
 
     def run(self):
         alive = lambda: not self.halt.is_set() and time.time() < self.stop_at and left() > SCAN_RESERVE / 2
-        try:
-            cpeaks(self.st, self.tokens, self.want, budget=self.MAX_GT, alive=alive)
-        except Exception as e:
-            self.err = f'{type(e).__name__} {str(e)[:80]}'
+        t_paid = time.time() + 60                      # the paid checks first (at most a minute), then the candles
         for k, f in self.todo:
-            if not alive():
+            if not alive() or time.time() > t_paid:
                 break
             t0 = time.time()
             try:
@@ -3269,6 +3266,10 @@ class CandleWorker(threading.Thread):
             except Exception:
                 v = None
             self.paid[k] = (f['ts'], v, round(time.time() - t0, 1))
+        try:
+            cpeaks(self.st, self.tokens, self.want, budget=self.MAX_GT, alive=alive)
+        except Exception as e:
+            self.err = f'{type(e).__name__} {str(e)[:80]}'
         self.done = True
 
 
