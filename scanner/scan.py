@@ -690,9 +690,23 @@ def cpeaks(st, tokens, want, budget=16, alive=None):
                    if isinstance(c, list) and len(c) >= 6 and (res == 'minute' or c[0] + span <= lo)]
         if not ok:
             continue
+        # Dec 30 (2028: a $925K run on the pump.fun curve before it moved to its pool): when the main pool's candles
+        # start after our buy, the coin's other pools (its launch curve) are read too.
+        if cl and min(c[0] for c in cl) > since + 900 and NOW - since < 80 * 3600 and done < budget - 2 \
+                and not (alive and not alive()):
+            r = GT.get(f'/networks/{net}/tokens/{ca}/pools?page=1', max_wait=20)
+            done += 1
+            CANDLE_CALLS[0] += 1
+            others = [((x.get('attributes') or {}).get('address')) for x in ((r or {}).get('data') or [])] if isinstance(r, dict) else []
+            for op in [x for x in others if x and x.lower() != str(pool).lower()][:2]:
+                r2 = GT.get(f'/networks/{net}/pools/{op}/ohlcv/minute?aggregate=5&limit=1000&currency=usd&token={ca}', max_wait=20)
+                done += 1
+                CANDLE_CALLS[0] += 1
+                got = (((r2 or {}).get('data') or {}).get('attributes') or {}).get('ohlcv_list') or [] if isinstance(r2, dict) else []
+                cl += [(c[0], c[1], c[2], c[4], c[5], 300, c[3]) for c in got if isinstance(c, list) and len(c) >= 6]
         lm = max(tk.get('liq_max') or 0, tk.get('liq') or 0, (st.get('fresh_liqmax') or {}).get(k) or 0)
         cap = None if chain in LIQ_ZERO_UNKNOWN else (40 * lm if lm >= 8000 else 0)
-        vmin = 1000 if chain in LIQ_ZERO_UNKNOWN else 200   # no liquidity figure there: ask for more real trading
+        vmin = 300 if chain in LIQ_ZERO_UNKNOWN else 200   # no liquidity figure there: a little more real trading
         pts = []
         for t, o, h, c, v, span, _l in sorted(cl):
             if t + span <= since or (v or 0) < vmin or not h:
@@ -731,7 +745,12 @@ def base_mc(st, key, ts, stored):
     if not b or not stored:
         return stored
     lo, est, hi = b
-    return stored if 0.9 * lo <= stored <= 1.1 * hi else est
+    if not (0.9 * lo <= stored <= 1.1 * hi):
+        return est
+    if key.startswith('Solana|'):
+        return stored                                  # Solana buys are priced from the trade itself: exact
+    return est if hi > 1.5 * lo and not (0.6 * est <= stored <= 1.6 * est) else stored   # a launch candle spans 2-14K:
+    # a value at its top, far from where the candle was at that minute, is the price minutes later
 
 
 def add_real_peaks(st, frb, alerts, hrows, srows):
@@ -765,6 +784,12 @@ def add_real_peaks(st, frb, alerts, hrows, srows):
     for r in alerts or []:
         fixb(r, 'mc_at_alert', r.get('first_alert'))
     for r in hrows or []:
+        # Dec 30: "1st team buy" is the coin's first team buy, not the first one inside the hot window (OK宝藏: 13:48
+        # in the window, 12:30 for real, so 2.0x shown for a 6.1x)
+        f0 = ff.get(f"{r.get('chain')}|{r.get('ca')}")
+        if f0 and f0.get('ts') and f0.get('mc') and r.get('first_buy') and f0['ts'] < r['first_buy']:
+            r['first_buy_window'], r['mc_first_window'] = r['first_buy'], r.get('mc_first')
+            r['first_buy'], r['mc_first'] = f0['ts'], f0['mc']
         fixb(r, 'mc_first', r.get('first_buy'))
         if r.get('mc_first') and r.get('mc_now'):
             r['change'] = round(r['mc_now'] / r['mc_first'] - 1, 4)
@@ -780,9 +805,14 @@ def add_real_peaks(st, frb, alerts, hrows, srows):
                 r['hit'] = r['peak_x'] >= 5 or (r['vpeak'] >= 300_000 and r['peak_x'] >= 2)
     if frb:                                           # a coin that became a hit through its candles shows now
         seen, hits = set(), []
+        bl = blocked_coins()
         for r in frb.get('hits', []) + frb.get('live', []):
             k = (r.get('chain'), r.get('ca'))
-            if r.get('hit') and k not in seen:
+            ck = f'{k[0]}|{k[1]}'
+            cp = peak_since(st, ck, (r.get('first') or {}).get('ts') or 0) if ((st.get('cpk') or {}).get(ck) or {}).get('at') else None
+            if not cp or (r.get('vpeak') or 0) > 1.5 * cp:
+                continue                              # Dec 30: a verified hit needs its peak confirmed by candles (LeCun 282x)
+            if r.get('hit') and k not in seen and ck not in bl and r.get('health') not in ('rugged', 'no pool', 'dead', 'fake MC'):
                 seen.add(k)
                 hits.append(r)
         frb['hits'] = sorted(hits, key=lambda r: -(r.get('peak_x') or 0))[:60]
@@ -1875,6 +1905,8 @@ def ds_tokens(chain, cas):
             made[ca] = min(made.get(ca) or row['created'], row['created'])   # token age = its oldest pair
         def score(x):                              # Dec 30: a pool reporting < $1K liquidity never wins on volume
             lq = x.get('liq')                      # (stale / drained side pools: SORE, OKTO); v4 pools report none
+            if lq is None and x.get('tx6') == 0:
+                return 0                           # no liquidity figure, no trade in 6 h: a dead curve after migration
             return lq / 1e3 if lq is not None and lq < 1000 else (lq or 0) + ((x.get('vol24') or 0) / 1000 if lq is None else 0)
         if ca not in best or score(row) > score(best[ca]):
             best[ca] = row
@@ -4441,7 +4473,13 @@ def main():
         if wbk.get('teams'):
             for t in wbk['teams']:
                 for c in t.get('coins') or []:
-                    p = peak_since(st, f"{c.get('chain')}|{c.get('ca')}", (c.get('first_buy') or {}).get('ts') or 0)
+                    fb = c.get('first_buy') or {}
+                    ck = f"{c.get('chain')}|{c.get('ca')}"
+                    if fb.get('mc'):                  # Dec 30: the MC at this team's buy, checked against its candle
+                        nb = base_mc(st, ck, fb.get('ts'), fb['mc'])
+                        if nb and nb != fb['mc']:
+                            fb['mc_scan'], fb['mc'] = fb['mc'], nb
+                    p = peak_since(st, ck, fb.get('ts') or 0)
                     if p:
                         c['pk'] = round(p)
             save(os.path.join(OUT, 'watch.json'), wbk)
