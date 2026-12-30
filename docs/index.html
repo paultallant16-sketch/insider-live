@@ -232,7 +232,10 @@ function LX(c,ca,buy){if(!ca||!num(buy))return'—';return`<span data-lpx="${esc
 // Dec 30 (user: "show the x from the first buy to the real peak, not where it is now"): peak = the scanner's real peak
 // (candles since that buy) or any higher live price seen now on a real pool. x = peak / MC at the buy, never below 1x.
 // nowFb: the scanner's last MC, used only until the live price has loaded (a stale side pool can make it wrong).
-function liveMc(k){const v=k&&LP[k];return v&&!v.none&&v.mc&&tradeable(v)[0]?v.mc:null}
+// a live price that is real (pool with $1K+ liquidity and MC at most 40x it, or a v4 pool that trades), even if the coin is too thin
+// to trade: such a price still counts for the peak, so the peak is never below the "now" shown next to it
+function liveMc(k){const v=k&&LP[k];if(!v||v.none||!v.mc||v.farm||v.tx6===0)return null;if(tradeable(v)[0])return v.mc;
+  return (v.liq!=null?v.liq>=1000&&v.mc<=40*v.liq:(v.tx24||0)>=10)?v.mc:null}
 function pkVal(k,buy,pk,nowFb){let p=Math.max(num(pk)||0,num(buy)||0);const l=liveMc(k);if(l)p=Math.max(p,l);else if(!(k&&LP[k])&&num(nowFb))p=Math.max(p,num(nowFb));return p||null}
 function pkx(k,buy,pk,nowFb){const b=num(buy),p=pkVal(k,b,pk,nowFb);if(!b||!p)return'—';const x=p/b;
   if(!num(pk))return`<b title="Peak not measured from price candles yet: at least this much (from the live price). It updates within the hour.">≥${fx(x)}</b>`;   // Dec 30: never pass a 'now' x off as the peak
@@ -260,13 +263,13 @@ function lpPaint(){
     let t;const [ok,why]=tradeable(v);if(!ok)t=`<span class="down">⛔ ${esc(why)}</span>`;
     else if(b&&v.mc>=b)t=v.mc>=3*b?'<span class="up">🚀 running</span>':'<span class="up">🟢 above their buy</span>';else t='<span class="muted">🟡 below their buy</span>';e.innerHTML=t});
 }
-function lpPair(p){const l=p.liquidity&&p.liquidity.usd!=null?(num(p.liquidity.usd)||0):null,T=p.txns||{},V=p.volume||{};return{mc:num(p.marketCap)||num(p.fdv)||0,liq:l,t:Date.now()/1000,
+function lpPair(p){const l=p.liquidity&&p.liquidity.usd!=null?(num(p.liquidity.usd)||0):null,T=p.txns||{},V=p.volume||{};return{mc:num(p.fdv)||num(p.marketCap)||0,liq:l,t:Date.now()/1000,
   tx24:(num(T.h24&&T.h24.buys)||0)+(num(T.h24&&T.h24.sells)||0),sells24:num(T.h24&&T.h24.sells)||0,buys24:num(T.h24&&T.h24.buys)||0,
   tx1h:(num(T.h1&&T.h1.buys)||0)+(num(T.h1&&T.h1.sells)||0),tx6:T.h6?(num(T.h6.buys)||0)+(num(T.h6.sells)||0):null,vol24:num(V.h24)||0,vol1h:num(V.h1)||0,p}}
 function gtPair(t,inc,net){const a=t.attributes||{},ids=arr(t.relationships&&t.relationships.top_pools&&t.relationships.top_pools.data).map(x=>x.id);
   let pl=null,w=-1;ids.forEach(id=>{const q=inc[id];if(!q)return;const b=q.attributes||{},r0=num(b.reserve_in_usd),x=r0!=null&&r0>0&&r0<1000?r0/1e3:(r0||0)+(num(b.volume_usd&&b.volume_usd.h24)||0)/1000;if(x>w){w=x;pl=q}});
   const b=pl&&pl.attributes||{},tx=b.transactions||{},h24=tx.h24||{},h1=tx.h1||{},V=b.volume_usd||{},PC=b.price_change_percentage||{};
-  const m=num(a.market_cap_usd)||num(a.fdv_usd)||0,v24=num(V.h24)||0;let liq=num(b.reserve_in_usd);if(liq===0&&v24>=1000&&m<=1000*v24)liq=null;   // GT shows 0 for some live v4 pools: unknown, not drained
+  const m=num(a.fdv_usd)||num(a.market_cap_usd)||0,v24=num(V.h24)||0;let liq=num(b.reserve_in_usd);if(liq===0&&v24>=1000&&m<=1000*v24)liq=null;   // GT shows 0 for some live v4 pools: unknown, not drained
   if(!pl)return null;
   return{mc:m,liq,t:Date.now()/1000,tx24:(num(h24.buys)||0)+(num(h24.sells)||0),sells24:num(h24.sells)||0,buys24:num(h24.buys)||0,tx1h:(num(h1.buys)||0)+(num(h1.sells)||0),tx6:tx.h6?(num(tx.h6.buys)||0)+(num(tx.h6.sells)||0):null,vol24:v24,vol1h:num(V.h1)||0,src:'GeckoTerminal',
     p:{priceUsd:a.price_usd,marketCap:m,priceChange:{m5:num(PC.m5),h1:num(PC.h1),h6:num(PC.h6),h24:num(PC.h24)},txns:{h1,h24},volume:{h1:num(V.h1),h24:v24},
