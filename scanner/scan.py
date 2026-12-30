@@ -303,7 +303,7 @@ class GT:
         return None
 
 
-def token_info(chain, addrs, cache):
+def token_info(chain, addrs, cache, ds_px=False):
     """Fill cache[(chain, addr)] with symbol/decimals/price/mc. Refreshes prices for the given tokens."""
     net = GT_NET[chain]
     addrs = [a for a in dict.fromkeys(addrs) if a and
@@ -323,7 +323,7 @@ def token_info(chain, addrs, cache):
             row = dict(sym=(a.get('symbol') or '?')[:24], name=(a.get('name') or '')[:40],
                        dec=a.get('decimals'), price=_f(a.get('price_usd')), mc=mc,
                        liq=_f(a.get('total_reserve_in_usd')), at=NOW,
-                       peak=max(old.get('peak') or 0, mc or 0) or None, created=old.get('created'))
+                       peak=max(old.get('peak') or 0, mc or 0) or None, created=old.get('created'), _po=old.get('peak'))
             for f in ('liq_max', 'liq_max_mc', 'rug'):
                 if old.get(f) is not None:
                     row[f] = old[f]
@@ -349,21 +349,27 @@ def token_info(chain, addrs, cache):
             cache[key] = row
             row['sym'] = html.unescape(row['sym'])
             row['name'] = html.unescape(row['name'])
-        _liq_from_ds(chain, chunk, cache)
+        _liq_from_ds(chain, chunk, cache, px=ds_px)
+        for a in chunk:                                # drop the helper field (kept only for the price check)
+            (cache.get(f'{chain}|{a if chain == "Solana" else a.lower()}') or {}).pop('_po', None)
 
 
-def _liq_from_ds(chain, chunk, cache):
+def _liq_from_ds(chain, chunk, cache, px=False):
     """Ink (28 Dec): GeckoTerminal values hub-quoted / v4 pools at a few dollars (SIPHON: $15 of 'reserve' on a
     pool DexScreener shows with $195K), which made a real runner look like a fake market cap. On such chains, a
     GT reserve under $1K is replaced by DexScreener's best pair (its liquidity, or 'unknown' for a v4 pool that
-    really trades)."""
-    if chain not in LIQ_ZERO_UNKNOWN or chain not in DS_CHAIN or not DS.ok():
+    really trades).
+    Dec 30: price too, on every chain DexScreener indexes. GeckoTerminal's token price can come from a stale side
+    pool (OKTO on Ink: GT $326K market cap while its real pool, $31K liquidity, traded at $128K), which gave wrong
+    "now" market caps and wrong x on the boards. When DexScreener's most liquid pair really trades and its price is
+    more than 25% off GeckoTerminal's, its price, market cap and pool are used."""
+    if chain not in DS_CHAIN or not DS.ok() or (not px and chain not in LIQ_ZERO_UNKNOWN):
         return
     keys = {}
     for a in chunk:
         k = f'{chain}|{a if chain == "Solana" else a.lower()}'
         row = cache.get(k)
-        if row and row.get('at') == NOW and (row.get('liq') is None or row['liq'] < 1000):
+        if row and row.get('at') == NOW and (px or row.get('liq') is None or row['liq'] < 1000):
             keys[k.split('|', 1)[1]] = row
     if not keys:
         return
@@ -371,6 +377,16 @@ def _liq_from_ds(chain, chunk, cache):
         for d in ds_tokens(chain, list(keys)):
             row = keys.get(d['ca'])
             if not row:
+                continue
+            real = (d.get('liq') or 0) >= 1000 or (d.get('liq') is None and (d.get('tx24') or 0) >= 30)
+            if px and real and d.get('price') and d.get('mc') and row.get('price') and \
+                    abs(d['price'] / row['price'] - 1) > 0.25:
+                row['mc'] = d['price'] * (row['mc'] / row['price']) if row.get('mc') else d['mc']   # GT's supply, real price
+                row['price'], row['px_src'] = d['price'], 'ds'
+                row['peak'] = max(row.get('_po') or 0, row['mc']) or None   # the wrong price never becomes a peak
+                if d.get('pool'):
+                    row['pool'] = d['pool']
+            if chain not in LIQ_ZERO_UNKNOWN or not (row.get('liq') is None or row['liq'] < 1000):
                 continue
             if d.get('liq') is not None and d['liq'] >= 1000:
                 row['liq'] = d['liq']
@@ -3730,7 +3746,7 @@ def main():
         by_chain.setdefault(m['chain'], []).append(m['ca'])
     for chain, cas in by_chain.items():
         need = [c for c in dict.fromkeys(cas)]
-        token_info(chain, need, tokens)
+        token_info(chain, need, tokens, ds_px=True)      # Dec 30: the MC at a buy is the base of every x: real pool price
     sol_price = None
     if 'Solana' in by_chain:
         token_info('Solana', ['So11111111111111111111111111111111111111112'], tokens)
@@ -3943,7 +3959,7 @@ def main():
     for chain in GT_NET:
         cas = [h['ca'] for h in sorted(hot.values(), key=lambda h: -h['last']) if h['chain'] == chain][:150]
         if cas and left() > 50:
-            token_info(chain, cas, tokens)
+            token_info(chain, cas, tokens, ds_px=left() > 80)
     hrows = []
     gflag = {g['id']: g for g in groups if g.get('flag') or g.get('kind') == 'ring'}
     for h in hot.values():
