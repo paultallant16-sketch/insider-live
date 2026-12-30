@@ -318,7 +318,7 @@ def token_info(chain, addrs, cache, ds_px=True):
             a = t.get('attributes', {})
             addr = a.get('address') or t.get('id', '').split('_', 1)[-1]
             key = f'{chain}|{addr if chain == "Solana" else addr.lower()}'
-            mc = _f(a.get('market_cap_usd') or a.get('fdv_usd'))
+            mc = _f(a.get('fdv_usd') or a.get('market_cap_usd'))   # Dec 30: one basis everywhere (price x total supply)
             old = cache.get(key) or {}
             row = dict(sym=(a.get('symbol') or '?')[:24], name=(a.get('name') or '')[:40],
                        dec=a.get('decimals'), price=_f(a.get('price_usd')), mc=mc,
@@ -601,18 +601,21 @@ def cpk_sample(st, tokens, want):
 
 
 WANT_TIER = {}
+WANT_BASE = {}          # coin -> the base times the boards measure from (first buy, alert, signal)
 
 
 def board_want():
     """{coin key: earliest base ts} for every coin on the fresh / alerts / hot / signals boards (last pass's files)."""
     want = {}
     WANT_TIER.clear()
+    WANT_BASE.clear()
 
     def w(chain, ca, ts, tier=2):
         if chain and ca and ts and NOW - ts < 7 * 86400:
             k = f'{chain}|{ca}'
             want[k] = min(want.get(k) or ts, ts)
             WANT_TIER[k] = min(WANT_TIER.get(k, 9), tier)
+            WANT_BASE.setdefault(k, set()).add(int(ts))
     fr = load(os.path.join(OUT, 'fresh.json'), {})
     for r in fr.get('live', []) + fr.get('hits', []):
         w(r.get('chain'), r.get('ca'), (r.get('first') or {}).get('ts'), 0)   # the fresh board's cards first
@@ -683,7 +686,7 @@ def cpeaks(st, tokens, want, budget=16, alive=None):
             ok = True
             got = (((r.get('data') or {}).get('attributes') or {}).get('ohlcv_list') or [])
             lo = min([c[0] for c in cl] or [1e12])
-            cl += [(c[0], c[1], c[2], c[4], c[5], span) for c in got
+            cl += [(c[0], c[1], c[2], c[4], c[5], span, c[3]) for c in got
                    if isinstance(c, list) and len(c) >= 6 and (res == 'minute' or c[0] + span <= lo)]
         if not ok:
             continue
@@ -691,10 +694,10 @@ def cpeaks(st, tokens, want, budget=16, alive=None):
         cap = None if chain in LIQ_ZERO_UNKNOWN else (40 * lm if lm >= 8000 else 0)
         vmin = 1000 if chain in LIQ_ZERO_UNKNOWN else 200   # no liquidity figure there: ask for more real trading
         pts = []
-        for t, o, h, c, v, span in sorted(cl):
+        for t, o, h, c, v, span, _l in sorted(cl):
             if t + span <= since or (v or 0) < vmin or not h:
                 continue                               # before our buy, or no real trading in the candle
-            m = min(h, 1.5 * max(o or 0, c or 0)) * sup
+            m = min(h, (1.5 if span <= 300 else 2.5) * max(o or 0, c or 0)) * sup   # an hour can hold a real 2x spike
             if cap is not None and m > cap:
                 continue                               # price on a pool too thin to be real
             pts.append((max(t, since), m))
@@ -705,16 +708,68 @@ def cpeaks(st, tokens, want, budget=16, alive=None):
         stair = []
         for t, m in sorted(pts + old):
             _stair_add(stair, t, m)
-        cpk[k] = dict(at=NOW, stair=_stair_thin(stair), sup=sup, pool=pool,
+        # Dec 30: the MC at each base time (buy / alert / signal) from the candle it falls in: [low, estimate, high].
+        # A stored base outside that range was stamped minutes later (when the scanner priced it) and gets replaced.
+        bases = dict(old_row.get('bases') or {})
+        for bt in sorted(WANT_BASE.get(k) or ()):
+            cc = [x for x in cl if x[0] <= bt < x[0] + x[5]]
+            if not cc:
+                continue
+            t0, o, h, c, v, span, lo = min(cc, key=lambda x: x[5])          # the finest candle holding that time
+            est = o + (c - o) * (bt - t0) / span
+            bases[str(bt)] = [round(lo * sup), round(min(max(est, lo), h) * sup), round(h * sup)]
+        cpk[k] = dict(at=NOW, stair=_stair_thin(stair), sup=sup, pool=pool, bases=dict(list(bases.items())[-12:]),
                       since=min(since, old_row.get('since') or since), dead=bool(tk.get('nopool')))   # one assignment
     st.setdefault('cpk_stat', {})['calls'] = done
     print(f'  candle peaks: {done} GeckoTerminal calls, {len(due)} due, {len(cpk)} coins tracked')
+
+
+def base_mc(st, key, ts, stored):
+    """The MC at a base time: the stored one, unless the candle at that time shows it is impossible (outside the
+    candle's low-high, 10% slack); then the candle's estimate."""
+    b = (((st.get('cpk') or {}).get(key) or {}).get('bases') or {}).get(str(int(ts or 0)))
+    if not b or not stored:
+        return stored
+    lo, est, hi = b
+    return stored if 0.9 * lo <= stored <= 1.1 * hi else est
 
 
 def add_real_peaks(st, frb, alerts, hrows, srows):
     """Real peak (peak_since) on every board row, from that board's own starting point (first buy / alert / signal)."""
     def pk(chain, ca, ts):
         return peak_since(st, f'{chain}|{ca}', ts) if chain and ca and ts else None
+
+    def fixb(r, base_f, ts_v, holder=None):
+        h = holder if holder is not None else r
+        old = h.get(base_f)
+        new = base_mc(st, f"{r.get('chain')}|{r.get('ca')}", ts_v, old)
+        if new and old and new != old:
+            h[base_f + '_scan'] = old                 # kept for reference: the late-stamped value
+            h[base_f] = new
+    ff = st.get('fresh_first') or {}
+    vps = st.get('fresh_vpeak') or {}
+    for r in (frb or {}).get('live', []) + (frb or {}).get('hits', []) + (frb or {}).get('all', []):
+        f = r.get('first') or {}
+        k = f"{r.get('chain')}|{r.get('ca')}"
+        f0 = ff.get(k)
+        if f0 and f0.get('ts') == f.get('ts') and f0.get('chk') == 'paid':
+            continue                                  # checked against what the wallet paid: exact
+        old = f.get('mc')
+        fixb(r, 'mc', f.get('ts'), f)
+        if f.get('mc') != old:
+            if f0 and f0.get('ts') == f.get('ts'):
+                f0['mc0'], f0['mc'], f0['chk'] = f0.get('mc0') or old, f['mc'], 'candle'   # kept for the next passes
+            r['vpeak'] = round(max(vps.get(k) or 0, pk(r.get('chain'), r.get('ca'), f.get('ts')) or 0, f['mc']))
+            if r.get('mc_now'):
+                r['x'] = round(r['mc_now'] / f['mc'], 2) if 'x' in r else r.get('x')
+    for r in alerts or []:
+        fixb(r, 'mc_at_alert', r.get('first_alert'))
+    for r in hrows or []:
+        fixb(r, 'mc_first', r.get('first_buy'))
+        if r.get('mc_first') and r.get('mc_now'):
+            r['change'] = round(r['mc_now'] / r['mc_first'] - 1, 4)
+    for r in srows or []:
+        fixb(r, 'mc_at_signal', r.get('first_signal'))
     for r in (frb or {}).get('live', []) + (frb or {}).get('hits', []) + (frb or {}).get('all', []):
         f = r.get('first') or {}
         p = pk(r.get('chain'), r.get('ca'), f.get('ts'))
@@ -1601,7 +1656,7 @@ def _gt_pool_row(chain, p):
     if not ca:
         return None
     row = dict(ca=ca if chain == 'Solana' else ca.lower(),
-               mc=_f(a.get('market_cap_usd')) or _f(a.get('fdv_usd')) or 0,
+               mc=_f(a.get('fdv_usd')) or _f(a.get('market_cap_usd')) or 0,
                created=_iso(a.get('pool_created_at') or ''), pool=a.get('address'),
                liq=_f(a.get('reserve_in_usd')), sym=html.unescape((a.get('name') or '?').split(' / ')[0].strip())[:24],
                price=_f(a.get('base_token_price_usd')))
@@ -1803,7 +1858,7 @@ def ds_tokens(chain, cas):
             continue                               # the token is the quote side of this pair
         liq = _f((p.get('liquidity') or {}).get('usd')) if isinstance(p.get('liquidity'), dict) else None
         cr = p.get('pairCreatedAt')
-        row = dict(ca=ca, mc=_f(p.get('marketCap')) or _f(p.get('fdv')) or 0, liq=liq,
+        row = dict(ca=ca, mc=_f(p.get('fdv')) or _f(p.get('marketCap')) or 0, liq=liq,   # fdv: DS 'marketCap' on Base v4 coins counts ~1/4 of the supply (NEBULA)
                    created=int(cr / 1000) if isinstance(cr, (int, float)) and cr > 1e12 else None,
                    pool=p.get('pairAddress'), sym=html.unescape(str(bt.get('symbol') or '?'))[:24],
                    price=_f(p.get('priceUsd')))
@@ -1858,7 +1913,7 @@ def gt_rows(chain, cas):
                 best = pa
         liq = _f(a.get('total_reserve_in_usd'))
         vol24 = _f((a.get('volume_usd') or {}).get('h24')) or 0
-        row = dict(ca=ca, mc=_f(a.get('market_cap_usd')) or _f(a.get('fdv_usd')) or 0, liq=liq,
+        row = dict(ca=ca, mc=_f(a.get('fdv_usd')) or _f(a.get('market_cap_usd')) or 0, liq=liq,
                    created=min(made) if made else None, pool=(best or {}).get('address'),
                    sym=html.unescape(str(a.get('symbol') or '?'))[:24], price=_f(a.get('price_usd')),
                    vol24=vol24, vol1h=_f(((best or {}).get('volume_usd') or {}).get('h1')) or 0,
@@ -2607,7 +2662,7 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
     n_chk = 0
     for key, f in sorted(ff.items(), key=lambda kv: -kv[1]['ts']):
         ch = key.split('|', 1)[0]
-        if f.get('chk') or ch not in EVM or not f.get('tx') or not f.get('usd0') or n_chk >= 8 or left() < 70 \
+        if f.get('chk') in (1, 'paid') or ch not in EVM or not f.get('tx') or not f.get('usd0') or n_chk >= 8 or left() < 70 \
                 or time.time() > t_end - 0.6 * budget_s:   # leaves most of the budget for the price refresh
             continue
         n_chk += 1
