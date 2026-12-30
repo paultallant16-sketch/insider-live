@@ -89,10 +89,20 @@ N28:INK-T7539|pick|Ink, verified: first 70 on 2 big Ink runners (SIPHON #45, DEE
 N28:INK-TF54E|pick|Ink: f54e funded 2e90; same-block 0.2 ETH SIPHON buys at ~$92K MC (now $930K); KINK #4/#5 still top holders; ARC +31 s. GMGN tags smart_degen.
 N28:INK-d3ffe2|pick|Ink: SIPHON #16 (+366 s, +$4,124 realized) and DAWN #37 (+89 s, +$1,442, top holder).
 N28:XL-T3472|pick|X Layer: early (first 70) on 9 of 21 runners in 7 days; X Layer +$13.4K and +$8.8K; same addresses BSC +$383K and +$89K all-time (GMGN).
-N28:XL-T154|pick|X Layer, verified: in the first 70 of OK生活 and OKAY (both $300K+) and 7 smaller runners, always in consecutive ranks (4th wallet 0x6a51 right behind the trio on 5 coins); X Layer +$35.7K combined; 0x95e0 BSC +$123.5K.
-N28:XL-c5c3f2|pick|X Layer: early on 5 runners incl. OKAY #5; X Layer +$8,455, BSC +$61.6K, Base +$8K all-time.
+N28:XL-T154|pick|X Layer, re-verified 30 Dec: same-second buys on 10 runners; held XENO from 28 Dec @$95-101K, added @$61K on 29 Dec 22:17 (pre-run) and parked ~2% in fresh wallet 0xbbbc (funded by 0x5d24); 0x18c0 is a 5th member (same seconds, consecutive ranks on OKAY/钻在OK); X Layer +$49.4K realized (5 wallets).
 N28:INK-873183|pick|Ink, verified: first 70 on 2 big Ink runners (SIPHON #15 at ~$10K MC, DEEPEN #41); profitable on every chain (GMGN: Ink +$3.3K, Base +$13.9K, ETH +$13.8K, BSC +$6.1K).
 N28:INK-1376e9|pick|Ink, verified: first 70 on 2 big Ink runners (SIPHON #39, DEEPEN #43); small but positive on every chain (GMGN: Ink +$0.9K, Base +$2.2K, BSC +$2.0K).
 N28:INK-T68EA|pick|Ink, verified: both wallets in the first 70 of SIPHON (#41/#42), PRIM (#57/#58) and DEEPEN (#39/#38), plus KINK; GMGN Ink +$3.2K/+$3.0K, BSC +$9.0K/+$8.5K. Caution: funded by 0xf70da978, a GMGN-tagged sandwich bot; that funder itself is not watched.
 N28:XL-f2bdee|pick|X Layer, verified: first 70 on 3 of the 4 big X Layer runners (量子猫 #66, QORBIT #60, OK生活 #17) plus smaller ones; GMGN smart_degen; X Layer +$6.5K, BSC +$1.2K, Base +$0.7K.
 N28:XL-T126|pick|X Layer, verified: same-second buys in the first 70 of QORBIT (#48/#49) and OK生活 (#23/#24), both $690K+ peaks; X Layer +$8.2K/+$7.3K; 0x33d5 is also in our Base team A8:A80-T05.
+N30:XL-T5482|pick|X Layer, verified 30 Dec (GMGN): leader 0x5482 X Layer +$18.0K realized, smart_degen, profit on 10 runners (量子猫 +$8.1K, VECT @$66K +$2.9K, 欧气 @$17K +$2.0K, OK咩 +$1.1K); XENO 28 Dec 03:19 @$41K with 0x76df/0x7ce3 in the same second (and same-second sells).
+N30:XL-2ffdf1|pick|X Layer, verified 30 Dec: XENO 29 Dec 22:39 @$60K (2.5 h before the $70K->$255K breakout); profit on 7 more runners at $6-38K entries; X Layer +$5.75K, smart_degen.
+N30:XL-ed39b6|pick|X Layer, verified 30 Dec: XENO 29 Dec 10:53 @$41K, sold @$634-692K (+$6.1K); OK生活 @$24K +$3.3K, KADRO @$11K, Patience, 欧气, X, Pigeon #11; X Layer +$9.4K.
+N30:XS-ZHANG|pick|X Layer, 30 Dec sweep of 37 runners: 4 linked wallets (same-second buys on 7 coins), first 70 on 5 runners incl. 量子猫 #7/#8; +$13.9K realized combined. KOL-bound (0xZhangCrypto1).
+N30:XS-PQI4|pick|X Layer: 4 linked fresh wallets ranked 7-17 on PQI, 量子蛙 and old 量子狗; 0 of 54 loser coins; realized +$15.2K at 22-33% of volume.
+N30:XS-5b6eca|pick|X Layer: first 70 on 7 runners (量子狗 #2 at $2.3K, Pigeon #14 at $2.2K); only 1 loser coin; +$3.5K.
+N30:XS-a33b2c|pick|X Layer: Pigeon #2 at $2.2K (+$2,076), 量子狗 #6/#11, 巴拉拉能量 #5/#6; +$8.9K combined.
+N30:XS-f82147|pick|X Layer: first 70 on 5 runners incl. 量子猫 #40 and ONE #18; +$9.3K realized.
+N30:XS-1d0c62|pick|X Layer: first 70 on VECT, OKAY, XPQC and oi; 0 loser coins; +$10.7K at 12% of volume.
+N30:XS-5d6978|pick|X Layer: 羊羊得易 #2/#3 at ~$2K (+$2.3K), plus VECT, XPQC, 欧气; +$8.0K combined.
+N30:XS-T7935|pick|X Layer: 3 wallets funded by 0x793511cd within 23 s; OK生活 #9-11 at $2.5K (275-304x), plus Okaydog, 欧气, Qurve; 0 loser coins.

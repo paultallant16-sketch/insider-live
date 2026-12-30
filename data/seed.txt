@@ -630,12 +630,11 @@ N28:INK-92939f|Ink|solo|A|Ink early buyer (watch only): ARC #47 and KINK #56 top
 N28:INK-0f1a4a|Ink|solo|A|Ink early buyer (watch only): SIPHON #2 and DAWN #70|1|0|1499|1798487000|0x0f1a4a379b45084522c29db820be0af42c3ac519:s|0
 N28:XL-T3472|XLayer|team|A|X Layer KOL 0x3472 + funded wallet: first 70 on 9 X Layer runners|9|0|22200|1798487000|0x3472ccf6209925204b9cf352171ee150904fda7e:l 0x95b998b3ebc4c04fac037ff451144af5c90eda8f:m|1
 N28:XL-24bd6c|XLayer|solo|A|X Layer KOL 0x24bd (watch only: 1 big X Layer runner so far)|1|0|4390|1798496000|0x24bd6c97ffe8696d2c35cd200823caf839e4bd66:s|0
-N28:XL-T154|XLayer|team|A|X Layer bot group (same-size buys in consecutive ranks on 9 runners)|9|0|35700|1798496000|0x95e02ed458ba54fd640f5b3956ff4178aac809d5:m 0x2fc2a32f16d683038187b87e0409d122da6f17d4:m 0x5d243c02990b0078408aab267d729be7a10cee13:m 0x6a517c922664c2f97ff4bff6343f3bb8856b2209:m|1
+N28:XL-T154|XLayer|team|A|X Layer group (same-second buys on 10 runners incl. XENO from $61-101K)|10|0|49435|1798656140|0x95e02ed458ba54fd640f5b3956ff4178aac809d5:m 0x2fc2a32f16d683038187b87e0409d122da6f17d4:m 0x5d243c02990b0078408aab267d729be7a10cee13:m 0x6a517c922664c2f97ff4bff6343f3bb8856b2209:m 0x18c0f63dcbf237775d579a7655ef757ba1e39083:m 0xbbbc4e619a81c1b18384ed518a876d008c966f64:m|1
 N28:XL-c5c3f2|XLayer|solo|A|X Layer early trader (5 runners incl. OKAY #5)|5|0|8455|1798487000|0xc5c3f257d02821b3d3db23a04374abe6b3d06280:s|1
 N28:XL-T126|XLayer|team|A|X Layer pair 0x33d5 + 0xb08b (same-second buys)|4|0|15515|1798496000|0x33d5d40c6feaa822ef3d2ea34817cf42a89a6a8c:m 0xb08bab32f4a7de62a8723a7f9c0f993507cf23be:m|1
-N28:XL-T060f|XLayer|team|A|X Layer funder + child (watch only)|5|0|7144|1798487000|0x060fc56d0ca5a63d4f0c4fbf448fa9bac9f79694:f 0x7c366a131facfb1d1bb7e1861a93dad1200e93cb:m|0
-N28:XL-T8adb|XLayer|team|A|X Layer smart_degen pair 0x8adb -> 0x26b8 (watch only)|1|0|4946|1798487000|0x8adbbe4d868572e180c3f3f55d01e38d985722d4:f 0x26b871635d2725a962f2ca6d3705d3853756ddc5:m|0
-N28:XL-a0d353|XLayer|solo|A|X Layer trader (watch only): 量子猫 ~10 min after open (+$28K)|1|0|27965|1798487000|0xa0d35354b5d4f40ec82106e349fcb601cd0d3961:s|0
+N28:XL-T060f|XLayer|team|A|X Layer funder + child (watch only)|5|0|7144|1798487000|0x060fc56d0ca5a63d4f0c4fbf448fa9bac9f79694:f 0x7c366a131facfb1d1bb7e1861a93dad1200e93cb:m 0xcddf1cc57d4516f7bbae31fb5c37946d05bd607a:f|1
+N28:XL-T8adb|XLayer|team|A|X Layer smart_degen pair 0x8adb -> 0x26b8 (watch only)|1|0|4946|1798487000|0x8adbbe4d868572e180c3f3f55d01e38d985722d4:f 0x26b871635d2725a962f2ca6d3705d3853756ddc5:m|1
 N28:XL-c57271|XLayer|solo|A|X Layer trader (watch only): OK生活 #8 (+9 s, +$3,873)|1|0|11333|1798487000|0xc572712e60f9acfbfe88eee773d872ebd1370e25:s|0
 N28:XL-9a3521|XLayer|solo|A|X Layer trader (watch only): big 量子猫 win|1|0|18448|1798487000|0x9a35216211e70b9e786fa5d5c5e4e526d1267897:s|0
 N28:XL-e65ac4|XLayer|solo|A|X Layer trader (watch only): mostly 量子猫|1|0|12752|1798487000|0xe65ac4c67167d877469e20f60fa722a60eb8e25e:s|0
@@ -647,3 +646,42 @@ N28:XL-b6e81f|XLayer|solo|A|X Layer early trader (watch only): 量子猫 #17, OK
 N28:XL-48392c|XLayer|solo|A|X Layer early trader (watch only): OK生活 #27, 量子猫 #17|2|0|2087|1798496000|0x48392c5cffbddc625175e0decd93a38204ddaaf8:s|0
 N28:XL-480353|XLayer|solo|A|X Layer early trader (watch only): 量子猫 #11 + 2 smaller runners|2|0|6094|1798496000|0x48035350005a1ae5a2109f8c73ea8b8e6f19b049:s|0
 N28:XL-8bd8f5|XLayer|solo|A|X Layer early trader (watch only): OKAY #43 + 3 smaller, profitable on 3 chains|2|0|2435|1798496000|0x8bd8f5a909d0f4d6b6a9dc8eecaabe484ca40bb6:s|0
+# Dec 30: X Layer smart early traders (XENO study + 37-runner sweep, GMGN read-only)
+N30:XL-T5482|XLayer|team|A|X Layer smart_degen 0x5482 + 2 same-second wallets (10 runners; XENO @$41K)|10|0|21649|1798656140|0x5482ab38f18c2c07b1e4bd049b2788e47fde2ef4:l 0x76dff1012000cf1fc4b99974d8a0792ef49788e1:m 0x7ce30ef3e2f97c48a4919a9a471020cdac04cbda:m|1
+N30:XL-2ffdf1|XLayer|solo|A|X Layer smart_degen: XENO @$60K 2.5 h before the breakout + 7 runners|8|0|5750|1798656140|0x2ffdf1b4b76b857699f66ae39eb0b56cfa4fe153:s|1
+N30:XL-ed39b6|XLayer|solo|A|X Layer trader: XENO @$41K (+$6.1K), OK生活 @$24K + 5 runners|7|0|9366|1798656140|0xed39b6c67d05a5747e244bb8f938efd946559c27:s|1
+N30:XL-8d5220|XLayer|solo|A|X Layer trader (watch only): XENO @$38-56K -> +$23.2K, oi/VECT/BABYOKX|4|0|12596|1798656140|0x8d522055e25f95a63b0dd25e97ddd03595f1bef2:s|0
+N30:XL-0a8c96|XLayer|solo|A|X Layer smart_degen (watch only): XENO @$72K pre-run + 6 runners|7|0|3688|1798656140|0x0a8c96a7763ce178d8ac2e0d928578f59d0bf2a9:s|0
+N30:XL-8ba08d|XLayer|solo|A|X Layer trader (watch only): profit on 7 runners, small size|7|0|6590|1798656140|0x8ba08d8da78836ce9bc4eaceadbada4d7cf81d4f:s|0
+N30:XL-800ab1|XLayer|solo|A|X Layer trader (watch only): 量子猫 +$14.3K, XENO @$56K|3|0|13304|1798656140|0x800ab198ae6cc43cba5c9533909c51fd3725ef6e:s|0
+N30:XL-T2422|XLayer|team|B|X Layer pair 0x2422 + 0x9a45 (XENO #7/#8, launchpad_smart, small) (watch only)|5|0|2422|1798656140|0x2422fe8a1ccb19189d9536583452cda95acbc7b6:l 0x9a457d0e1249805f8a03071f52e70c4fa0593768:m|0
+N30:XL-Taa4e|XLayer|team|B|X Layer pair 0xaa4e + 0x97dd (XENO @$68K pre-run, tiny size) (watch only)|6|0|1334|1798656140|0xaa4ee908a1f8c14b46e3d64a1bd16148a915a642:l 0x97ddf0323d1d069a97335490c2bbc46fcbdd0ac9:m|0
+N30:XL-000461|XLayer|solo|A|Robinhood C02 wallet on X Layer (watch only): XENO @$82K holding, 量子猫 +$51K|2|0|12845|1798656140|0x000461a73d3985eef4923655782aa5d0de75c111:s|0
+N30:XL-ee190b|XLayer|solo|A|X Layer smart_degen flipper: profit on 12 runners at $24-96K entries|12|0|7256|1798656140|0xee190b5beb2703a8087a02fab90bc9ce17b4ca76:s|0
+N30:XS-ZHANG|XLayer|team|A|X Layer KOL 0xZhangCrypto1 (4 wallets, same-second buys): first 70 on 5 runners incl. 量子猫|5|0|13933|1798656800|0xfb4e4fa492217d8401aa9e893c78707b61923953:l 0xcd4750b7b09dc39d20f8bc1e92456615da7b6688:m 0x57eabaf5ebb3b9c5f279667d1c1fe702b1c77819:m 0xe6b1536c8fadec95b311a2e67a27cb1974a8689d:m|1
+N30:XS-PQI4|XLayer|team|A|X Layer 4-wallet group: ranks 7-17 on PQI/量子蛙/量子狗, 0 losers, +$15.2K|3|0|15236|1798656800|0x1870c9f785a92dffcbababc1b1a2cc17ed2be369:m 0x6fec92571b1c51251d8288975b5675e58fc41fd2:m 0x7ed532770d81e5b87d445b35559124485e3a9aed:f 0x0357a3cf6ce9bd97b20735785c332b72ddce190f:m|1
+N30:XS-5b6eca|XLayer|team|A|X Layer pair xiaoyuxiaoyu02 (0x5b6e funds 0xb05b): first 70 on 7 runners, 量子狗 #2|7|0|3472|1798656800|0x5b6eca92dc0220adc363c2be24567f8f8f4cbf07:l 0xb05bb2f8645d73a33c1b9b2c5d5f37ce91734339:m|1
+N30:XS-a33b2c|XLayer|team|A|X Layer pair Pickle_SUI: Pigeon #2, 量子狗 #6/#11, 4 runners|4|0|8940|1798656800|0xa33b2c38a5829d6d6567b5c5c1e1d4edd0ee1ca5:l 0x28ee04abb2e5567e317a127a860df9762532ab77:m|1
+N30:XS-5d6978|XLayer|team|A|X Layer pair (0xa8ea funds 0x5d69): 羊羊得易 #2/#3, 4 runners|4|0|7952|1798656800|0xa8ea825b8a2797b5afc3f5f429764635125435a6:f 0x5d69788c4069bbfed7821f25df252df31488a4de:m|1
+N30:XS-61f351|XLayer|team|A|X Layer pair (0xe9d0 funds 0x61f3): first 70 on 4 runners|4|0|6657|1798656800|0xe9d043cdce4261ca84f6ea6c08789b5855613db8:f 0x61f3519a58a71d9904d892fbe14632dc590db49f:m|1
+N30:XS-T7935|XLayer|team|A|X Layer trio funded by 0x793511cd: OK生活 #9-11 + 3 runners, 0 losers|4|0|5155|1798656800|0x793511cd5555b5aba4b4a968450822edd3e2cfd1:f 0x640140346d5313daec1e04782fc79c3a8961567a:m 0xf95d5b909264f9c02f877b34db402251a469af9c:m 0x8b38fe78cdc1885ad89d4c3aa52bbab2f237fd2f:m|1
+N30:XS-6d9172|XLayer|team|A|X Layer pair (0xce06 funds 0x6d91): 5 runners, 0 losers|5|0|3623|1798656800|0xce068541aa31dd9c94bd7798b6a7fc54cf168025:f 0x6d91729542f9dd7c5513dbf7c9c4424d28a4bdd4:m|1
+N30:XS-ae7cba|XLayer|team|A|X Layer pair Gmf_winner: same-second on 6 coins, 5 runners|5|0|3692|1798656800|0x5699614439bbbc3088433356af64a8b5bfe399c2:l 0xae7cbad532ff92ecb5b567733840ba773fc71502:m|1
+N30:XS-51e738|XLayer|team|A|X Layer pair (0x51e7 funds 0x3a68): KADRO #7/#9 + 3 runners|4|0|3702|1798656800|0x51e738d10fb12687fb589c8396e37506ddb48230:l 0x3a6894b76b3ec7d3198f5f73d9e1818c36e91985:m|1
+N30:XS-PHERO|XLayer|team|A|X Layer KOL pheromones_sol chain (0x4a30>0x89b1>0xecca): 5 runners incl. XENO #68-70|5|0|4110|1798656800|0x4a30496554ef401e4b687189f7df6efe4b3e0249:l 0x89b121d18e40a4c4a198739171e0e74112ba7fc0:m 0xeccaa8914a2ba960c01d24ac238f534a608239c9:m|0
+N30:XS-c4c742|XLayer|team|A|X Layer pair (same-second buys on 4 coins; OKX-funded separately)|5|0|2744|1798656800|0xc4c742e8ce825cd9c8e36f4d3894806f5d28eee9:m 0x52f3e6ddb7291d232753dd67af7aa87fc0c0ccc3:m|0
+N30:XS-SNP7|XLayer|team|A|X Layer 7-wallet sniper bot group (watch only): first 70 on 9 runners, low profit each|9|0|13326|1798656800|0xbf5cafbb2f07c5b6a9ca66cbd5fe621027e7e361:m 0xe731f74318aebe4f8694a20e16a2c20fe7d1a0a2:m 0x2f9b3d68d12fc8241825440fa6fd8e60daf3a745:m 0xd180bdeb8e3a1bae778314ae6abb91a688ff1b7e:m 0xa71896217e09116b836ca332ca80c26f03551ef0:m 0xbdacbee9cbd45ed41feea7ba401201ad59cb89e6:m 0x7efad00df05d43b183e4574b1897519204a0ab7d:m|0
+N30:XS-TRI93|XLayer|team|A|X Layer sniper trio (watch only): 6 runners but also 6 loser coins each|6|6|8595|1798656800|0xda2818f6d8e8ecec3551c68275d93a1ec430c508:m 0xdeb594c3fd33d25ddb42e2c05d30a63a1dbf825b:m 0x93c4fa0c15de40f9a6c2712f2e6b6200d8fd0f01:m|0
+N30:XS-f82147|XLayer|solo|A|X Layer early trader 0xf821: first 70 on 5 runners, +$9.3K|5|0|9261|1798656800|0xf82147dc0dc64195929b9d26fbe50690e7145570:s|1
+N30:XS-e90da7|XLayer|solo|A|X Layer trader DALI_10000X: first 70 on 6 runners incl. Pigeon #4|6|0|4175|1798656800|0xe90da7f4461b666cc89f30a78b6ea808810d3f4d:s|1
+N30:XS-1d0c62|XLayer|solo|A|X Layer trader 0x1d0c: first 70 on 4 runners, 0 losers, +$10.7K|4|0|10660|1798656800|0x1d0c623876d113fe2f60a419e4328f444f5b790b:s|1
+N30:XS-283940|XLayer|solo|A|X Layer trader 0x2839: first 70 on 4 runners ($5.6-13.6K entries), +$17.7K|4|0|17662|1798656800|0x283940a84892c014d04024293851e78ff3589868:s|1
+N30:XS-9d8415|XLayer|solo|A|X Layer early trader 0x9d84: 7 runners (X #2, OK不OK #3, 1OKX #6), 0 losers|7|0|1059|1798656800|0x9d841522da717e5108a3280f11b693d49b16bc88:s|1
+N30:XS-0730af|XLayer|solo|A|X Layer trader 0x0730: 4 runners, +$5.8K (created 1 token)|4|0|5762|1798656800|0x0730afe50ef27ac58656fc55d1068eac59972bc8:s|1
+N30:XS-f4aa7c|XLayer|solo|A|X Layer selective trader 0xf4aa7c (38 buys total): 3 runners, +$5.7K|3|0|5688|1798656800|0xf4aa7cc5c3c55baec3f249ef141bce30ba67a255:s|1
+N30:XS-0d3c6a|XLayer|solo|A|X Layer trader 0x0d3c: 3 runners, +$7.2K|3|0|7222|1798656800|0x0d3c6aed3c13cf508e864ea612edd7d94ccb50e4:s|1
+N30:XS-009f9b|XLayer|solo|A|X Layer early trader 0x009f: 5 runners|5|0|1990|1798656800|0x009f9b33cf342d812437047ca70f5c2c764087a7:s|0
+N30:XS-4d7a5e|XLayer|solo|A|X Layer early trader 100x666888: 5 runners|5|0|1368|1798656800|0x4d7a5ef0471429970757b5f2eeacf9a31427c210:s|0
+N30:XS-b7a206|XLayer|solo|A|X Layer trader Jason_YF8888: 4 runners, 0 losers|4|0|3407|1798656800|0xb7a2067f475e417db94e4df9c9af5237dc3678eb:s|0
+N30:XS-f3bf4c|XLayer|solo|A|X Layer trader www852852 (watch only): 3 runners, +$13.4K on $384K vol|3|0|13378|1798656800|0xf3bf4cadebee8427f6fc87f4d846f21d78efe2dc:s|0
+N30:XS-8cca1c|XLayer|solo|A|X Layer trader Sodapeakp (watch only): 3 runners, +$8.0K, 1,556 buys|3|0|7990|1798656800|0x8cca1c2b68b513c59cc34eda9580ca2b54bc2f3b:s|0
