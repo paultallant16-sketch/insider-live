@@ -363,6 +363,10 @@ def _refresh(gb, tokens, st, now):
                     e[N] = _r(last)
                 if row[4] and not e[S]:
                     e[S] = _r(row[4])
+            for t, m in (((st.get('cpk') or {}).get(key) or {}).get('stair') or []):
+                if t >= e[F] - 60:                   # Dec 30: real peak from candles since this group's first buy
+                    e[P] = max(e[P] or 0, _r(m))
+                    break
             if e[E] and e[P] and e[P] < e[E]:
                 e[P] = e[E]
 

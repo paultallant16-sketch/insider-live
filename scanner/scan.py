@@ -535,6 +535,157 @@ def safe_book(frb, st, budget=24):
     save(os.path.join(OUT, 'safe.json'), dict(updated=NOW, coins=out))
 
 
+def _stair_add(stair, ts, mc):
+    """Staircase of suffix maxima [[ts, mc], ...] (ts up, mc down): the peak since T is the mc of the first point
+    at or after T. Adding a newer sample drops every older point it beats."""
+    while stair and stair[-1][1] <= mc:
+        stair.pop()
+    if not stair or stair[-1][0] < ts:
+        stair.append([int(ts), round(mc)])
+
+
+def peak_since(st, key, ts):
+    """Real peak market cap of a coin from ts to now (GeckoTerminal candles + live samples), or None."""
+    for t, m in (((st.get('cpk') or {}).get(key) or {}).get('stair') or []):
+        if t >= ts - 60:
+            return m
+    return None
+
+
+def cpk_sample(st, tokens, want):
+    """Every live price the scanner saw this pass (pool with real liquidity) goes into the coin's peak staircase."""
+    cpk = st.setdefault('cpk', {})
+    for k in want:
+        tk = tokens.get(k) or {}
+        mc, liq, ch = tk.get('mc'), tk.get('liq'), k.split('|', 1)[0]
+        if tk.get('at') == NOW and mc and not tk.get('nopool') and \
+                ((liq and liq >= 8000 and mc <= 40 * liq) or (liq is None and ch in LIQ_ZERO_UNKNOWN and (tk.get('tx24') or 0) >= 30)):
+            _stair_add(cpk.setdefault(k, dict(at=0, stair=[]))['stair'], NOW, mc)
+
+
+def board_want():
+    """{coin key: earliest base ts} for every coin on the fresh / alerts / hot / signals boards (last pass's files)."""
+    want = {}
+
+    def w(chain, ca, ts):
+        if chain and ca and ts and NOW - ts < 7 * 86400:
+            k = f'{chain}|{ca}'
+            want[k] = min(want.get(k) or ts, ts)
+    fr = load(os.path.join(OUT, 'fresh.json'), {})
+    for r in fr.get('live', []) + fr.get('hits', []) + [r for r in fr.get('all', []) if r.get('health') in ('live', 'thin')]:
+        w(r.get('chain'), r.get('ca'), (r.get('first') or {}).get('ts'))   # dead / rugged / no-pool coins are hidden
+    for r in load(os.path.join(OUT, 'alerts.json'), {}).get('rows', [])[:200]:
+        w(r.get('chain'), r.get('ca'), r.get('first_alert'))
+    for r in load(os.path.join(OUT, 'hot.json'), {}).get('rows', [])[:200]:
+        w(r.get('chain'), r.get('ca'), r.get('first_buy'))
+    for r in load(os.path.join(OUT, 'signals.json'), {}).get('rows', [])[:150]:
+        w(r.get('chain'), r.get('ca'), r.get('first_signal'))
+    for t in load(os.path.join(OUT, 'watch.json'), {}).get('teams', []):
+        for c in t.get('coins') or []:
+            w(c.get('chain'), c.get('ca'), (c.get('first_buy') or {}).get('ts'))
+    return want
+
+
+CANDLE_CALLS = [0]
+
+
+def cpeaks(st, tokens, want, budget=16, alive=None):
+    """Dec 30 (user: "we want the peak real market cap of each coin, from the first buy to the peak, not where it is
+    now"). Peaks used to be sampled once per pass (every ~9 min) and only from when the scanner first priced a coin,
+    so a coin that ran and came back between two passes showed the wrong x. Now: the coin's 5-minute (and hourly,
+    for buys older than 3 days) candles since our first buy, kept as a staircase of peaks, plus every live price
+    the scanner sees. A candle only counts with real trading in it (>= $200), a one-trade wick is cut to 1.5x the
+    candle's open/close, and on chains that report liquidity, nothing above 40x the most liquidity we saw counts.
+    want: {key: earliest base ts}. Refetched every hour while young (under 2 days since the buy), else every 12 h.
+    Runs in its own thread while the chains are scanned (GeckoTerminal is idle then), on copies merged after join."""
+    cpk = st.setdefault('cpk', {})
+    for k in [k for k, v in cpk.items() if NOW - (v.get('at') or 0) > 9 * 86400 and k not in want]:
+        cpk.pop(k)
+    cpk_sample(st, tokens, want)
+    due = []
+    for k, since in want.items():
+        row = cpk.get(k) or {}
+        young = NOW - since < 2 * 86400
+        if NOW - (row.get('at') or 0) < (3600 if young else 12 * 3600) or row.get('since', 1e12) <= since and row.get('dead'):
+            continue
+        tk = tokens.get(k) or {}
+        if not tk.get('pool') or k.split('|', 1)[0] not in GT_NET:
+            continue
+        due.append((bool(row.get('at')), -since, k, since))
+    due.sort()
+    done = 0
+    t_end = time.time() + 40
+    for _, _, k, since in due:
+        if done >= budget or (alive() if alive else (left() >= 60 and time.time() <= t_end)) is False:
+            break
+        chain, ca = k.split('|', 1)
+        tk = tokens.get(k) or {}
+        row = cpk.setdefault(k, dict(at=0, stair=[]))
+        sup = (tk['mc'] / tk['price']) if tk.get('mc') and tk.get('price') else row.get('sup')
+        if not sup:
+            continue
+        net, pool = GT_NET[chain], tk['pool']
+        cl = []
+        for res, agg, lim, span in (('minute', 5, 1000, 300), ('hour', 1, 200, 3600)):
+            if res == 'hour' and NOW - since < 80 * 3600:
+                break                                  # 1000 five-minute candles cover the last 83 hours
+            r = GT.get(f'/networks/{net}/pools/{pool}/ohlcv/{res}?aggregate={agg}&limit={lim}&currency=usd&token={ca}',
+                       max_wait=20)
+            done += 1
+            CANDLE_CALLS[0] += 1
+            got = ((((r or {}).get('data') or {}).get('attributes') or {}).get('ohlcv_list') or []) if isinstance(r, dict) else []
+            lo = min([c[0] for c in cl] or [1e12])
+            cl += [(c[0], c[1], c[2], c[4], c[5], span) for c in got
+                   if isinstance(c, list) and len(c) >= 6 and (res == 'minute' or c[0] + span <= lo)]
+        row['at'] = NOW
+        if not cl:
+            continue
+        lm = max(tk.get('liq_max') or 0, tk.get('liq') or 0, (st.get('fresh_liqmax') or {}).get(k) or 0)
+        cap = None if chain in LIQ_ZERO_UNKNOWN else (40 * lm if lm >= 8000 else 0)
+        pts = []
+        for t, o, h, c, v, span in sorted(cl):
+            if t + span <= since or (v or 0) < 200 or not h:
+                continue                               # before our buy, or no real trading in the candle
+            m = min(h, 1.5 * max(o or 0, c or 0)) * sup
+            if cap is not None and m > cap:
+                continue                               # price on a pool too thin to be real
+            pts.append((max(t, since), m))
+        old = row.get('stair') or []
+        stair = []
+        for t, m in sorted(pts + [tuple(x) for x in old]):
+            _stair_add(stair, t, m)
+        row.update(stair=stair[-80:], sup=sup, since=min(since, row.get('since') or since),
+                   dead=bool(tk.get('nopool')))
+    st.setdefault('cpk_stat', {})['calls'] = done
+    print(f'  candle peaks: {done} GeckoTerminal calls, {len(due)} due, {len(cpk)} coins tracked')
+
+
+def add_real_peaks(st, frb, alerts, hrows, srows):
+    """Real peak (peak_since) on every board row, from that board's own starting point (first buy / alert / signal)."""
+    def pk(chain, ca, ts):
+        return peak_since(st, f'{chain}|{ca}', ts) if chain and ca and ts else None
+    for r in (frb or {}).get('live', []) + (frb or {}).get('hits', []) + (frb or {}).get('all', []):
+        f = r.get('first') or {}
+        p = pk(r.get('chain'), r.get('ca'), f.get('ts'))
+        if p and f.get('mc'):
+            r['vpeak'] = round(max(r.get('vpeak') or 0, p))
+            r['peak_x'] = round(r['vpeak'] / f['mc'], 2)
+            if 'hit' in r:
+                r['hit'] = r['peak_x'] >= 5 or (r['vpeak'] >= 300_000 and r['peak_x'] >= 2)
+    for r in alerts or []:
+        p = pk(r.get('chain'), r.get('ca'), r.get('first_alert'))
+        if p:
+            r['pk'] = round(p)
+    for r in hrows or []:
+        p = pk(r.get('chain'), r.get('ca'), r.get('first_buy'))
+        if p:
+            r['pk'] = round(p)
+    for r in srows or []:
+        p = pk(r.get('chain'), r.get('ca'), r.get('first_signal'))
+        if p:
+            r['pk'] = round(p)
+
+
 # ---------------------------------------------------------------- real scam, or pumped and died?
 # User rule (Dec 24): "just because a coin pumped fast and is now dead is the majority of how coins go, so don't rule
 # them out, only real scam tokens". tradable() looks at the token NOW (right for a buy decision at buy / alert time);
@@ -2426,6 +2577,9 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
                     tk = tokens.setdefault(f'{chain}|{r["ca"]}', {})
                     tk.update(mc=r.get('mc'), liq=r.get('liq'), at=NOW, tx24=r.get('tx24'), tx1h=r.get('tx1h'),
                               sells24=r.get('sells24'), vol24=r.get('vol24'))
+                    for f in ('pool', 'price'):
+                        if r.get(f):
+                            tk[f] = r[f]
                     tk.pop('nopool', None)
                     if r.get('created') and not tk.get('created'):
                         tk['created'] = r['created']
@@ -2475,7 +2629,7 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
         f0 = ff.get(c['key'])
         first = f0 if f0 and f0['ts'] <= c['first_ts'] + 60 else dict(
             ts=c['first_ts'], mc=round(c['first_mc']), g=min(c['teams'], key=lambda t: t['ts'])['id'])
-        vpeak = max(vp.get(c['key']) or 0, first['mc'])
+        vpeak = max(vp.get(c['key']) or 0, peak_since(st, c['key'], first['ts']) or 0, first['mc'])
         x = round(mc / first['mc'], 2) if live else None
         px = round(vpeak / first['mc'], 2)
         hit = px >= 5 or (vpeak >= 300_000 and px >= 2)
@@ -2896,6 +3050,27 @@ def early_buyers_tok(chain, ca, c):
 
 
 # ---------------------------------------------------------------- discovery worker (runs while chains are scanned)
+class CandleWorker(threading.Thread):
+    """cpeaks() on copies while the chains are scanned; main() merges after join (so a slow worker never corrupts
+    state)."""
+    MAX_GT = 40
+
+    def __init__(self, st, tokens, stop_at):
+        super().__init__(daemon=True)
+        self.stop_at, self.halt, self.done, self.err = stop_at, threading.Event(), False, None
+        self.want = board_want()
+        self.st = dict(cpk=json.loads(json.dumps(st.get('cpk') or {})), fresh_liqmax=dict(st.get('fresh_liqmax') or {}))
+        self.tokens = {k: dict(tokens[k]) for k in self.want if isinstance(tokens.get(k), dict)}
+
+    def run(self):
+        try:
+            cpeaks(self.st, self.tokens, self.want, budget=self.MAX_GT,
+                   alive=lambda: not self.halt.is_set() and time.time() < self.stop_at and left() > SCAN_RESERVE / 2)
+        except Exception as e:
+            self.err = f'{type(e).__name__} {str(e)[:80]}'
+        self.done = True
+
+
 class DiscWorker(threading.Thread):
     """GeckoTerminal sat idle for most of each pass (about 60 calls in 490 s, under a quarter of the free limit),
     because the chain scans only use RPCs. This thread spends that idle budget while the chains are scanned:
@@ -2916,11 +3091,12 @@ class DiscWorker(threading.Thread):
         self.snap = {k: v for k, v in list(tokens.items()) if k.split('|', 1)[0] in GT_NET}
         self.disc, self.fresh = {}, []
         self.gt0, self.gt_used, self.done, self.err = GT.calls, 0, False, None
+        self.cc0 = CANDLE_CALLS[0]                 # candle-peak calls run in their own thread and budget
         self.credit = {c: 0.0 for c in DISC_WEIGHT}
 
     def alive(self):
         return not self.halt.is_set() and time.time() < self.stop_at and left() > SCAN_RESERVE / 2 \
-            and GT.calls - self.gt0 < self.MAX_GT
+            and GT.calls - self.gt0 - (CANDLE_CALLS[0] - self.cc0) < self.MAX_GT
 
     def info(self, key):
         i = self.tokens.get(key) or self.snap.get(key)
@@ -3457,6 +3633,13 @@ def main():
     except Exception as e:
         worker = None
         ERRORS.append(f'discovery worker: {type(e).__name__} {str(e)[:80]}')
+    cworker = None
+    try:                                             # Dec 30: real peaks from candles for the coins on the boards
+        cworker = CandleWorker(st, tokens, stop_at=time.time() + max(0, left() - SCAN_RESERVE))
+        cworker.start()
+    except Exception as e:
+        cworker = None
+        ERRORS.append(f'candle worker: {type(e).__name__} {str(e)[:80]}')
     sol_deadline = time.time() + 0.30 * max(60, left() - SCAN_RESERVE)   # Solana may not starve the EVM chains
     for i, chain in enumerate(chains_order):
         if left() < SCAN_RESERVE / 2:
@@ -3499,6 +3682,15 @@ def main():
         except Exception as e:
             ERRORS.append(f'{chain}: {type(e).__name__} {str(e)[:100]}')
 
+    if cworker:
+        cworker.halt.set()
+        cworker.join(timeout=25)
+        if cworker.done:
+            st['cpk'] = cworker.st['cpk']
+        else:
+            ERRORS.append('candle worker overran: its results were dropped this pass')
+        if cworker.err:
+            ERRORS.append(f'candle worker: {cworker.err}')
     if worker:
         worker.halt.set()
         worker.join(timeout=25)
@@ -4086,6 +4278,21 @@ def main():
                 exchanges=dict(known=len(INFRA), dropped=[dict(group=g, wallet=w, what=x) for g, w, x in INFRA_SKIPPED[:100]]))
     try: __import__('groupbook').update(out_groups, moves + kmoves, tokens, st, OUT)  # noqa: E701
     except Exception as e: ERRORS.append(f'groupbook: {type(e).__name__}')  # noqa: E701
+    try:                                             # Dec 30: real peaks on every board row (no API calls here)
+        cpk_sample(st, tokens, board_want())
+        add_real_peaks(st, frb, alerts, hrows, srows)
+        if frb:
+            save(os.path.join(OUT, 'fresh.json'), frb)
+        wbk = load(os.path.join(OUT, 'watch.json'), {})
+        if wbk.get('teams'):
+            for t in wbk['teams']:
+                for c in t.get('coins') or []:
+                    p = peak_since(st, f"{c.get('chain')}|{c.get('ca')}", (c.get('first_buy') or {}).get('ts') or 0)
+                    if p:
+                        c['pk'] = round(p)
+            save(os.path.join(OUT, 'watch.json'), wbk)
+    except Exception as e:
+        ERRORS.append(f'real peaks: {type(e).__name__} {str(e)[:80]}')
     save(os.path.join(OUT, 'moves.json'), dict(updated=NOW, rows=moves))
     save(os.path.join(OUT, 'groups.json'), dict(updated=NOW, rows=out_groups))
     save(os.path.join(OUT, 'alerts.json'), dict(updated=NOW, rows=alerts[:500]))
