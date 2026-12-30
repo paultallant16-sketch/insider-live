@@ -690,6 +690,10 @@ class Targets:
         log('targets:', {c: len(v) for c, v in tgt.items()}, '| wallets with known last activity:',
             len(self.last_seen))
 
+    def is_good(self, chain, w):
+        """A proven-team wallet (not only a watch-only one)."""
+        return any((self.gmap.get(g) or {}).get('_good') for g in (self.tgt.get(chain) or {}).get(w) or ())
+
     def wallets(self, chain):
         return self.lists.get(chain, [])
 
@@ -1126,7 +1130,8 @@ class SolPoller(threading.Thread):
             fb = [w for w in allw if w not in live]
         if fb and now - self.last_fb >= CYCLE:
             self.last_fb = now
-            due += [(w, 'poll') for w in fb]
+            self.k = getattr(self, 'k', 0) + 1           # Dec 30: watch-only wallets every 3rd cycle, so proven teams
+            due += [(w, 'poll') for w in fb if self.k % 3 == 0 or self.targets.is_good('Solana', w)]   # stay fast
         if self.ws and now - self.last_sweep >= SWEEP:
             self.last_sweep = now
             due += [(w, 'sweep') for w in allw]
