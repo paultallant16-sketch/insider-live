@@ -2711,7 +2711,8 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
         th.join(timeout=6)                             # Dec 30: a slow RPC stalled a whole pass; never wait more than 6 s
         paid = box.get('v')
         if paid and 0.05 < paid / f['usd0'] < 20:
-            f['mc0'], f['mc'] = f['mc'], round(f['mc'] * paid / f['usd0'])
+            m0 = f.get('mc0') or f['mc']
+            f['mc0'], f['mc'] = m0, round(m0 * paid / f['usd0'])
             f['usd'], f['chk'] = round(paid), 'paid'
     for k in [k for k, v in ff.items() if NOW - v['ts'] > 8 * 86400]:
         ff.pop(k)
@@ -3246,13 +3247,28 @@ class CandleWorker(threading.Thread):
         self.want = board_want()
         self.st = dict(cpk=json.loads(json.dumps(st.get('cpk') or {})), fresh_liqmax=dict(st.get('fresh_liqmax') or {}))
         self.tokens = {k: dict(tokens[k]) for k in self.want if isinstance(tokens.get(k), dict)}
+        # Dec 30: EVM first buys to check against what the wallet paid (fresh_book runs too late in a pass for it)
+        ff = st.get('fresh_first') or {}
+        self.todo = [(k, dict(f)) for k, f in sorted(ff.items(), key=lambda kv: -kv[1].get('ts', 0))
+                     if k.split('|', 1)[0] in EVM and f.get('tx') and f.get('usd0') and f.get('chk') not in (1, 'paid')][:12]
+        self.ptok = dict(tokens)
+        self.paid = {}
 
     def run(self):
+        alive = lambda: not self.halt.is_set() and time.time() < self.stop_at and left() > SCAN_RESERVE / 2
         try:
-            cpeaks(self.st, self.tokens, self.want, budget=self.MAX_GT,
-                   alive=lambda: not self.halt.is_set() and time.time() < self.stop_at and left() > SCAN_RESERVE / 2)
+            cpeaks(self.st, self.tokens, self.want, budget=self.MAX_GT, alive=alive)
         except Exception as e:
             self.err = f'{type(e).__name__} {str(e)[:80]}'
+        for k, f in self.todo:
+            if not alive():
+                break
+            t0 = time.time()
+            try:
+                v = usd_paid(k.split('|', 1)[0], f['tx'], f['w'], k.split('|', 1)[1], self.ptok)
+            except Exception:
+                v = None
+            self.paid[k] = (f['ts'], v, round(time.time() - t0, 1))
         self.done = True
 
 
@@ -3876,6 +3892,18 @@ def main():
             ERRORS.append(f'candle merge: {type(e).__name__}')
         if not cworker.done:
             ERRORS.append('candle worker overran: merged what it finished')
+        ffm = st.get('fresh_first') or {}
+        for k, (ts, paid, _secs) in list(cworker.paid.items()):
+            f = ffm.get(k)
+            if not f or f.get('ts') != ts or f.get('chk') in (1, 'paid'):
+                continue
+            f['chk'] = 1
+            if paid and f.get('usd0') and 0.05 < paid / f['usd0'] < 20:
+                m0 = f.get('mc0') or f['mc']           # the MC the move was priced at (before any candle fix)
+                f['mc0'], f['mc'] = m0, round(m0 * paid / f['usd0'])
+                f['usd'], f['chk'] = round(paid), 'paid'
+        if cworker.paid:
+            print(f"  paid check: {len(cworker.paid)} EVM first buys, {sum(1 for v in cworker.paid.values() if v[1])} priced")
         if cworker.err:
             ERRORS.append(f'candle worker: {cworker.err}')
     if worker:
