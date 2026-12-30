@@ -2928,7 +2928,7 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
                 counts=dict(fresh=len(out), live=len(live_rows), hits=len(hits), copycats=spam,
                             hidden={k: v for k, v in hidden.items()}),
                 rules='Fresh buy = our team bought within 6 hours of launch at $1M MC or less. Live = pool has at least $8K '
-                      'liquidity and the MC is at most 40x it. Verified peak = highest MC seen while live. Hit = 5x+ from '
+                      'liquidity and the MC is at most 40x it. Peak = the real peak market cap after the first buy (5-minute price candles plus every live price, a pool with real liquidity only). Hit = 5x+ from '
                       'their buy or past $300K (verified). Copycats (same name 3+ times on a chain) and dead or rugged '
                       'coins are hidden.')
 
