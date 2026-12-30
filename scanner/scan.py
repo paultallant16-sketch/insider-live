@@ -2698,11 +2698,18 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
                 or time.time() > t_end - 0.6 * budget_s:   # leaves most of the budget for the price refresh
             continue
         n_chk += 1
-        try:
-            paid = usd_paid(ch, f['tx'], f['w'], key.split('|', 1)[1], tokens)
-        except Exception:
-            paid = None
-        f['chk'] = 1
+        f['chk'] = 1                                   # tried once, whatever happens
+        box = {}
+
+        def _paid(ch=ch, f=f, ca=key.split('|', 1)[1], tk=dict(tokens)):
+            try:                                       # on a copy of the price book: may finish after we moved on
+                box['v'] = usd_paid(ch, f['tx'], f['w'], ca, tk)
+            except Exception:
+                box['v'] = None
+        th = threading.Thread(target=_paid, daemon=True)
+        th.start()
+        th.join(timeout=6)                             # Dec 30: a slow RPC stalled a whole pass; never wait more than 6 s
+        paid = box.get('v')
         if paid and 0.05 < paid / f['usd0'] < 20:
             f['mc0'], f['mc'] = f['mc'], round(f['mc'] * paid / f['usd0'])
             f['usd'], f['chk'] = round(paid), 'paid'
