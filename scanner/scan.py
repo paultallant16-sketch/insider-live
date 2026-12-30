@@ -1811,14 +1811,18 @@ def ds_tokens(chain, cas):
         vo = p.get('volume') if isinstance(p.get('volume'), dict) else {}
         h24 = tx.get('h24') if isinstance(tx.get('h24'), dict) else {}
         h1 = tx.get('h1') if isinstance(tx.get('h1'), dict) else {}
+        h6 = tx.get('h6') if isinstance(tx.get('h6'), dict) else None
+        row['tx6'] = int((_f(h6.get('buys')) or 0) + (_f(h6.get('sells')) or 0)) if h6 is not None else None
         row.update(tx24=int((_f(h24.get('buys')) or 0) + (_f(h24.get('sells')) or 0)),
                    tx1h=int((_f(h1.get('buys')) or 0) + (_f(h1.get('sells')) or 0)),
                    sells24=int(_f(h24.get('sells')) or 0), vol24=_f(vo.get('h24')) or 0, vol1h=_f(vo.get('h1')) or 0)
         if row['created']:
             made[ca] = min(made.get(ca) or row['created'], row['created'])   # token age = its oldest pair
-        if ca not in best or ((liq or 0) + (row.get('vol24') or 0) / 1000) > \
-                ((best[ca].get('liq') or 0) + (best[ca].get('vol24') or 0) / 1000):
-            best[ca] = row                         # most liquidity; v4 pools report none, so volume breaks the tie
+        def score(x):                              # Dec 30: a pool reporting < $1K liquidity never wins on volume
+            lq = x.get('liq')                      # (stale / drained side pools: SORE, OKTO); v4 pools report none
+            return lq / 1e3 if lq is not None and lq < 1000 else (lq or 0) + ((x.get('vol24') or 0) / 1000 if lq is None else 0)
+        if ca not in best or score(row) > score(best[ca]):
+            best[ca] = row
     for ca, row in best.items():
         row['created'] = made.get(ca) or row['created']
     return list(best.values())
@@ -2596,7 +2600,25 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
             continue
         key = f"{m['chain']}|{m['ca']}"
         if key not in ff or m['ts'] < ff[key]['ts']:
-            ff[key] = dict(ts=m['ts'], w=m['wallet'], usd=round(m.get('usd') or 0), mc=round(m['mc']), g=gs[0], sym=m['sym'])
+            ff[key] = dict(ts=m['ts'], w=m['wallet'], usd=round(m.get('usd') or 0), mc=round(m['mc']), g=gs[0], sym=m['sym'],
+                           tx=m.get('tx'), usd0=m.get('usd'))
+    # Dec 30: on EVM chains a buy's MC was the token's MC when the scanner priced it, minutes later (on a fast launch
+    # 2-10x off). The first buy of each fresh coin is now checked against what the wallet really paid: MC x paid / value.
+    n_chk = 0
+    for key, f in sorted(ff.items(), key=lambda kv: -kv[1]['ts']):
+        ch = key.split('|', 1)[0]
+        if f.get('chk') or ch not in EVM or not f.get('tx') or not f.get('usd0') or n_chk >= 8 or left() < 70 \
+                or time.time() > t_end - 0.6 * budget_s:   # leaves most of the budget for the price refresh
+            continue
+        n_chk += 1
+        try:
+            paid = usd_paid(ch, f['tx'], f['w'], key.split('|', 1)[1], tokens)
+        except Exception:
+            paid = None
+        f['chk'] = 1
+        if paid and 0.05 < paid / f['usd0'] < 20:
+            f['mc0'], f['mc'] = f['mc'], round(f['mc'] * paid / f['usd0'])
+            f['usd'], f['chk'] = round(paid), 'paid'
     for k in [k for k, v in ff.items() if NOW - v['ts'] > 8 * 86400]:
         ff.pop(k)
     coins = {}
@@ -2638,7 +2660,7 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
                 for r in got:
                     tk = tokens.setdefault(f'{chain}|{r["ca"]}', {})
                     tk.update(mc=r.get('mc'), liq=r.get('liq'), at=NOW, tx24=r.get('tx24'), tx1h=r.get('tx1h'),
-                              sells24=r.get('sells24'), vol24=r.get('vol24'))
+                              sells24=r.get('sells24'), vol24=r.get('vol24'), tx6=r.get('tx6'))
                     if r.get('pool'):
                         tk['pool'] = r['pool']
                     if r.get('price'):                     # mc and price from the same row, or the supply goes wrong
@@ -2666,7 +2688,8 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
             lq[c['key']] = max(lq.get(c['key']) or 0, liq)
         tx24, vol24, tx1h = tk.get('tx24') or 0, tk.get('vol24') or 0, tk.get('tx1h') or 0
         has_tx = tk.get('tx24') is not None              # trade counts came with this price (DexScreener)
-        trades = fresh_px and (not has_tx or (tx24 >= 30 and vol24 >= 3000 and (tk.get('sells24') or 0) >= 5))
+        trades = fresh_px and (not has_tx or (tx24 >= 30 and vol24 >= 3000 and (tk.get('sells24') or 0) >= 5)) \
+            and tk.get('tx6') != 0                     # Dec 30: no trade in 6 h = the price is old, not live
         pool_ok = (liq >= 8000 and mc and mc <= 40 * liq) or (liq_unknown and tx24 >= 30 and vol24 >= 3000)
         # reported zero / tiny liquidity: the price is not real, whatever trades show
         live = bool(trades and pool_ok and mc)
@@ -2684,8 +2707,8 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
             health = 'no pool'
         elif not fresh_px or mc is None:
             health = 'unpriced'
-        elif has_tx and tx24 < 10:
-            health = 'no trades'                      # nobody trading it in 24h: not a coin you could trade
+        elif has_tx and (tx24 < 10 or tk.get('tx6') == 0):
+            health = 'no trades'                      # nobody trading it in 24h (or 6h): not a coin you could trade
         elif (lq.get(c['key']) or 0) >= 8000 and liq < 1000 and not liq_unknown:
             health = 'rugged'
         elif mc < 5000 or liq < 1000:
@@ -3845,9 +3868,15 @@ def main():
                 ERRORS.append(f'last seen: {type(e).__name__}')
         gids = watch.get(m['chain'], {}).get(m['wallet'] if m['chain'] == 'Solana' else m['wallet'].lower()) \
             or watch.get(m['chain'], {}).get(m['wallet'], [])
+        mc_row = info.get('mc')
+        if m['chain'] == 'Solana' and amount and usd and info.get('mc') and info.get('price') and \
+                (abs(m.get('stable', 0)) >= 1 or abs(m.get('sol', 0)) > 0.01):
+            mt = usd / amount * (info['mc'] / info['price'])   # Dec 30: the MC of the trade itself (what was paid per
+            if 0.05 < mt / info['mc'] < 20:                    # token), not the MC minutes later when we priced it
+                mc_row = mt
         row = dict(chain=m['chain'], wallet=m['wallet'], groups=gids, ts=m['ts'], side=m['side'],
                    ca=m['ca'], sym=sym, usd=round(usd, 2) if usd else None,
-                   mc=info.get('mc'), tx=m['tx'], new=NOW)
+                   mc=mc_row, tx=m['tx'], new=NOW)
         if m.get('woke'):
             row['woke'] = m['woke']                # days without any activity we saw before this buy
         team_ids = [g for g in gids if g not in kol_ids]
