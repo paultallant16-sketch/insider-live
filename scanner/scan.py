@@ -593,7 +593,7 @@ def cpk_sample(st, tokens, want):
         if ch in DS_CHAIN and tk.get('px_src') != 'ds':
             continue                                  # GeckoTerminal's token price can be a stale side pool (OKTO)
         if tk.get('at') == NOW and mc and not tk.get('nopool') and \
-                ((liq and liq >= 8000 and mc <= 40 * liq) or (liq is None and ch in LIQ_ZERO_UNKNOWN and (tk.get('tx24') or 0) >= 30)):
+                ((liq and liq >= 1000 and mc <= 40 * liq) or (liq is None and ch in LIQ_ZERO_UNKNOWN and (tk.get('tx24') or 0) >= 30)):
             row = cpk.setdefault(k, dict(at=0, stair=[]))
             _stair_add(row['stair'], NOW, mc)
             if len(row['stair']) > 150:
@@ -653,7 +653,7 @@ def cpeaks(st, tokens, want, budget=16, alive=None):
     for k, since in want.items():
         row = cpk.get(k) or {}
         young = NOW - since < 2 * 86400
-        if NOW - (row.get('at') or 0) < ((3600 if WANT_TIER.get(k, 2) == 0 else 7200) if young else 12 * 3600) or row.get('since', 1e12) <= since and row.get('dead'):
+        if NOW - (row.get('at') or 0) < ((1800 if NOW - since < 86400 else 3600) if young else 12 * 3600) or row.get('since', 1e12) <= since and row.get('dead'):
             continue
         tk = tokens.get(k) or {}
         if not tk.get('pool') or k.split('|', 1)[0] not in GT_NET:
@@ -705,13 +705,15 @@ def cpeaks(st, tokens, want, budget=16, alive=None):
                 got = (((r2 or {}).get('data') or {}).get('attributes') or {}).get('ohlcv_list') or [] if isinstance(r2, dict) else []
                 cl += [(c[0], c[1], c[2], c[4], c[5], 300, c[3]) for c in got if isinstance(c, list) and len(c) >= 6]
         lm = max(tk.get('liq_max') or 0, tk.get('liq') or 0, (st.get('fresh_liqmax') or {}).get(k) or 0)
-        cap = None if chain in LIQ_ZERO_UNKNOWN else (40 * lm if lm >= 8000 else 0)
+        cap = None if chain in LIQ_ZERO_UNKNOWN else (40 * lm if lm >= 1000 else 0)
         vmin = 300 if chain in LIQ_ZERO_UNKNOWN else 200   # no liquidity figure there: a little more real trading
         pts = []
         for t, o, h, c, v, span, _l in sorted(cl):
             if t + span <= since or (v or 0) < vmin or not h:
                 continue                               # before our buy, or no real trading in the candle
             m = min(h, (1.5 if span <= 300 else 2.5) * max(o or 0, c or 0)) * sup   # an hour can hold a real 2x spike
+            if t < since:
+                m = (c or 0) * sup                     # the candle holding the buy: its high may be from before the buy
             if cap is not None and m > cap:
                 continue                               # price on a pool too thin to be real
             pts.append((max(t, since), m))
@@ -725,14 +727,26 @@ def cpeaks(st, tokens, want, budget=16, alive=None):
         # Dec 30: the MC at each base time (buy / alert / signal) from the candle it falls in: [low, estimate, high].
         # A stored base outside that range was stamped minutes later (when the scanner priced it) and gets replaced.
         bases = dict(old_row.get('bases') or {})
+        recent = [bt for bt in (WANT_BASE.get(k) or ()) if NOW - bt < 16 * 3600 and str(bt) not in (old_row.get('bases1') or {})]
+        c1 = []
+        if recent and done < budget and not (alive and not alive()):
+            r1 = GT.get(f'/networks/{net}/pools/{pool}/ohlcv/minute?aggregate=1&limit=1000&currency=usd&token={ca}', max_wait=20)
+            done += 1
+            CANDLE_CALLS[0] += 1
+            c1 = [(c[0], c[1], c[2], c[4], c[5], 60, c[3]) for c in ((((r1 or {}).get('data') or {}).get('attributes') or {}).get('ohlcv_list') or [])
+                  if isinstance(c, list) and len(c) >= 6] if isinstance(r1, dict) else []
+        b1 = dict(old_row.get('bases1') or {})
         for bt in sorted(WANT_BASE.get(k) or ()):
-            cc = [x for x in cl if x[0] <= bt < x[0] + x[5]]
+            cc = [x for x in cl + c1 if x[0] <= bt < x[0] + x[5]]
+            if any(x[5] == 60 for x in cc):
+                b1[str(bt)] = 1                        # measured on the minute candle: final
             if not cc:
                 continue
             t0, o, h, c, v, span, lo = min(cc, key=lambda x: x[5])          # the finest candle holding that time
             est = o + (c - o) * (bt - t0) / span
             bases[str(bt)] = [round(lo * sup), round(min(max(est, lo), h) * sup), round(h * sup)]
         cpk[k] = dict(at=NOW, stair=_stair_thin(stair), sup=sup, pool=pool, bases=dict(list(bases.items())[-12:]),
+                      bases1=dict(list(b1.items())[-12:]),
                       since=min(since, old_row.get('since') or since), dead=bool(tk.get('nopool')))   # one assignment
     st.setdefault('cpk_stat', {})['calls'] = done
     print(f'  candle peaks: {done} GeckoTerminal calls, {len(due)} due, {len(cpk)} coins tracked')
@@ -2056,6 +2070,29 @@ NATIVE_REF = {'BSC': ('BSC', '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c'),     
 NATIVE_REF.update({c: v['native'] for c, v in NEW_CHAINS.items()})
 
 
+def find_buy_tx(chain, ca, wallet, ts):
+    """Dec 30: the tx of a wallet's buy around ts (older first buys were saved without it): the token's Transfer
+    logs to that wallet within ~2 minutes of ts. Two block lookups to place ts, then getLogs in the chain's range."""
+    cfg = EVM[chain]
+    rpc = RPC(chain, cfg['rpcs'], gap=0.12)
+    bs = cfg['block_s']
+    head = int(rpc.call('eth_blockNumber', [], tries=2), 16)
+    hb = rpc.call('eth_getBlockByNumber', [hex(head), False], tries=2) or {}
+    est = head - int((int(hb.get('timestamp') or '0x0', 16) - ts) / bs)
+    b = rpc.call('eth_getBlockByNumber', [hex(max(1, est)), False], tries=2) or {}
+    if b.get('timestamp'):
+        est += int((ts - int(b['timestamp'], 16)) / bs)
+    span = max(int(120 / bs), 10)
+    step = max(10, min(cfg.get('max_range', 1000), 1000))
+    topic_to = '0x' + '0' * 24 + wallet[2:].lower()
+    for a in range(est - span, est + span + 1, step):
+        logs = rpc.call('eth_getLogs', [{'fromBlock': hex(a), 'toBlock': hex(min(est + span, a + step - 1)),
+                                         'address': ca, 'topics': [TRANSFER, None, topic_to]}], tries=2) or []
+        if logs:
+            return logs[0].get('transactionHash')
+    return None
+
+
 def usd_paid(chain, tx, wallet, ca, tokens):
     """Dollars a wallet paid in one buy: native coin sent with the transaction, or other tokens it sent out."""
     rpc = RPC(chain, EVM[chain]['rpcs'], gap=0.12)
@@ -2785,7 +2822,8 @@ def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
         has_tx = tk.get('tx24') is not None              # trade counts came with this price (DexScreener)
         trades = fresh_px and (not has_tx or (tx24 >= 30 and vol24 >= 3000 and (tk.get('sells24') or 0) >= 5)) \
             and tk.get('tx6') != 0                     # Dec 30: no trade in 6 h = the price is old, not live
-        pool_ok = (liq >= 8000 and mc and mc <= 40 * liq) or (liq_unknown and tx24 >= 30 and vol24 >= 3000)
+        pool_ok = (liq >= 1000 and mc and mc <= 40 * liq) or (liq_unknown and tx24 >= 30 and vol24 >= 3000)
+        # Dec 30 (user: the REAL peak): a thin pool's price is still the coin's price; only no-liquidity / fake MC is out
         # reported zero / tiny liquidity: the price is not real, whatever trades show
         live = bool(trades and pool_ok and mc)
         if live:
@@ -3249,8 +3287,9 @@ class CandleWorker(threading.Thread):
         self.tokens = {k: dict(tokens[k]) for k in self.want if isinstance(tokens.get(k), dict)}
         # Dec 30: EVM first buys to check against what the wallet paid (fresh_book runs too late in a pass for it)
         ff = st.get('fresh_first') or {}
-        self.todo = [(k, dict(f)) for k, f in sorted(ff.items(), key=lambda kv: -kv[1].get('ts', 0))
-                     if k.split('|', 1)[0] in EVM and f.get('tx') and f.get('usd0') and f.get('chk') not in (1, 'paid')][:80]
+        self.todo = [(k, dict(f)) for k, f in sorted(ff.items(), key=lambda kv: (not kv[1].get('tx'), -kv[1].get('ts', 0)))
+                     if k.split('|', 1)[0] in EVM and (f.get('usd0') or f.get('usd')) and f.get('w')
+                     and f.get('chk') not in (1, 'paid')][:80]   # with a tx first, then older ones (tx looked up)
         self.ptok = dict(tokens)
         self.paid = {}
 
@@ -3268,7 +3307,8 @@ class CandleWorker(threading.Thread):
                     k, f = q.pop(0)
                 t0 = time.time()
                 try:
-                    v = usd_paid(k.split('|', 1)[0], f['tx'], f['w'], k.split('|', 1)[1], self.ptok)
+                    tx = f.get('tx') or find_buy_tx(k.split('|', 1)[0], k.split('|', 1)[1], f['w'], f['ts'])
+                    v = usd_paid(k.split('|', 1)[0], tx, f['w'], k.split('|', 1)[1], self.ptok) if tx else None
                 except Exception:
                     v = None
                 self.paid[k] = (f['ts'], v, round(time.time() - t0, 1))
@@ -3290,7 +3330,7 @@ class DiscWorker(threading.Thread):
     more discovery lists, cheap candidate refreshes (DexScreener first), trade polls for young tokens, and
     on-chain earliest buyers of EVM runners. It works on its own copies; main() merges them after join(), so a
     worker that overruns can never corrupt state."""
-    MAX_GT = 140                                   # hard cap on GeckoTerminal calls by this thread per pass
+    MAX_GT = 100                                   # hard cap on GeckoTerminal calls by this thread per pass (Dec 30: 140 -> 100, the rest goes to real peaks)
 
     def __init__(self, st, mine, tokens, stop_at):
         super().__init__(daemon=True)
@@ -3910,9 +3950,10 @@ def main():
             if not f or f.get('ts') != ts or f.get('chk') in (1, 'paid'):
                 continue
             f['chk'] = 1
-            if paid and f.get('usd0') and 0.05 < paid / f['usd0'] < 20:
+            u0 = f.get('usd0') or f.get('usd')         # older entries: the usd value saved with the buy
+            if paid and u0 and 0.05 < paid / u0 < 20:
                 m0 = f.get('mc0') or f['mc']           # the MC the move was priced at (before any candle fix)
-                f['mc0'], f['mc'] = m0, round(m0 * paid / f['usd0'])
+                f['mc0'], f['mc'] = m0, round(m0 * paid / u0)
                 f['usd'], f['chk'] = round(paid), 'paid'
         if cworker.paid:
             print(f"  paid check: {len(cworker.paid)} EVM first buys, {sum(1 for v in cworker.paid.values() if v[1])} priced")
