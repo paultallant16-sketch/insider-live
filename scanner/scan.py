@@ -3250,22 +3250,33 @@ class CandleWorker(threading.Thread):
         # Dec 30: EVM first buys to check against what the wallet paid (fresh_book runs too late in a pass for it)
         ff = st.get('fresh_first') or {}
         self.todo = [(k, dict(f)) for k, f in sorted(ff.items(), key=lambda kv: -kv[1].get('ts', 0))
-                     if k.split('|', 1)[0] in EVM and f.get('tx') and f.get('usd0') and f.get('chk') not in (1, 'paid')][:12]
+                     if k.split('|', 1)[0] in EVM and f.get('tx') and f.get('usd0') and f.get('chk') not in (1, 'paid')][:80]
         self.ptok = dict(tokens)
         self.paid = {}
 
     def run(self):
         alive = lambda: not self.halt.is_set() and time.time() < self.stop_at and left() > SCAN_RESERVE / 2
-        t_paid = time.time() + 60                      # the paid checks first (at most a minute), then the candles
-        for k, f in self.todo:
-            if not alive() or time.time() > t_paid:
-                break
-            t0 = time.time()
-            try:
-                v = usd_paid(k.split('|', 1)[0], f['tx'], f['w'], k.split('|', 1)[1], self.ptok)
-            except Exception:
-                v = None
-            self.paid[k] = (f['ts'], v, round(time.time() - t0, 1))
+        t_paid = time.time() + 75                      # the paid checks first (at most 75 s, 4 at a time), then candles
+        q = list(self.todo)
+        lock = threading.Lock()
+
+        def _w():
+            while True:
+                with lock:
+                    if not q or not alive() or time.time() > t_paid:
+                        return
+                    k, f = q.pop(0)
+                t0 = time.time()
+                try:
+                    v = usd_paid(k.split('|', 1)[0], f['tx'], f['w'], k.split('|', 1)[1], self.ptok)
+                except Exception:
+                    v = None
+                self.paid[k] = (f['ts'], v, round(time.time() - t0, 1))
+        ths = [threading.Thread(target=_w, daemon=True) for _ in range(4)]
+        for th in ths:
+            th.start()
+        for th in ths:
+            th.join(timeout=max(1, t_paid - time.time() + 10))
         try:
             cpeaks(self.st, self.tokens, self.want, budget=self.MAX_GT, alive=alive)
         except Exception as e:
