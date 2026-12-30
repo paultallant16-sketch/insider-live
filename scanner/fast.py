@@ -67,7 +67,10 @@ WOKE_DAYS = float(_env('FAST_WOKE_DAYS', str(getattr(S, 'WOKE_DAYS', 30))))
 GIT_PULL = _env('FAST_GIT_PULL', '1') == '1'
 FRESH_H = float(_env('FAST_FRESH_H', '6'))              # Dec 26 (user): a fresh launch is at most 6 hours old ...
 FRESH_MC = float(_env('FAST_FRESH_MC', '1000000'))      # ... and bought at a market cap of at most $1M
-MAX_AGE = float(_env('FAST_MAX_AGE_H', '72')) * 3600   # Dec 25 (user): no pushes for old tokens: only coins under 3 days old
+MAX_AGE = float(_env('FAST_MAX_AGE_H', '168')) * 3600  # Dec 30: 7 days, but past 3 days only a SECOND RUN is pushed (see alert)
+OLD_AGE = 72 * 3600                      # Dec 25 (user): no pushes for old tokens: only coins under 3 days old ...
+RERUN_X = 0.5                            # ... unless it is a SECOND RUN: a coin under 7 days, back under half its high (XENO)
+WATCH_PER_HOUR = 8                       # Dec 30 (user: "don't miss coins because only 1 wallet bought"): watch-only pushes
 PER_HOUR = 30                            # never more than this many fast alerts an hour
 CLEAN_RESERVE = 8                        # of those, kept for clean / winning-crew alerts (warnings get the rest)
 RECHECK_S = 600                          # an unchecked alert is re-checked this long for a real scam
@@ -597,6 +600,28 @@ def load_targets():
             for w, gids in ws.items():
                 cur = mt.setdefault(w.lower(), [])
                 cur.extend(g for g in gids if g not in cur)
+    for gid in good:
+        if gid in gmap:
+            gmap[gid]['_good'] = True
+    # Dec 30 (user: "we don't want to miss coins because only 1 person bought"): watch-only wallets are watched too.
+    # Their buys push only for a FRESH launch or a SECOND RUN, quieter, capped at WATCH_PER_HOUR an hour.
+    flagged = {g['id'] for g in groups if g.get('flag')}
+    sol_room = max(0, sum(WS_CONNS.get(u, SOL_WS_CONNS) for u in SOL_WSS) * SOL_WS_SUBS - 60 - len(tgt.get('Solana') or {}))
+    for chain, ws in watch.items():
+        t = tgt.setdefault(chain, {})
+        cand = []
+        for w, gids in ws.items():
+            wk = w if chain == 'Solana' else w.lower()
+            if t.get(wk):
+                continue
+            wo = [x for x in gids if x in gmap and x not in flagged and (gmap[x].get('kind') not in ('kol', 'ring'))]
+            if wo:
+                cand.append((-max((gmap[x].get('profit') or 0) for x in wo), wk, wo))
+        # Solana websocket subscriptions are limited: proven teams keep theirs and watch-only fill what is left; on EVM
+        # chains at most 300 watch-only wallets (more topics = more getLogs calls), most profitable first
+        cand = sorted(cand)[:sol_room if chain == 'Solana' else 300]
+        for _, wk, wo in cand:
+            t[wk] = wo
     return gmap, tgt
 
 
@@ -613,6 +638,7 @@ class Targets:
         self.last_seen = {}
         self.tokens = {}           # scan.token_info cache
         self.safe = {}             # holder / honeypot checks, cached 6 h like the slow loop
+        self.highs = {}            # coin -> real high since our first buy (state cpk), for SECOND RUN pushes
         self.loaded = 0.0
 
     def reload(self, pull=GIT_PULL):
@@ -634,6 +660,8 @@ class Targets:
         for k, v in (st.get('safe') or {}).items():
             if k not in self.safe or (self.safe[k].get('at') or 0) < (v.get('at') or 0):
                 self.safe[k] = v
+        self.highs = {k: max([m for _, m in (v.get('stair') or [])] or [0])       # real highs (candles), for SECOND RUN
+                      for k, v in (st.get('cpk') or {}).items()}
         try:                                                   # dump-ring / insider-dump flags per token
             S.risk_tokens(moves, gmap, self.tokens)
         except Exception as e:
@@ -1441,8 +1469,9 @@ class Pipeline:
         if late > MAX_LATE:
             return
         k = (chain, m['ca'])
-        if time.time() - self.sent.get(k, 0) < COOLDOWN and not self.new_gold(k, gids):
-            return                                       # first buy only (a gold crew's own first buy still goes out)
+        if time.time() - self.sent.get(k, 0) < min(COOLDOWN, 86400) and not self.new_gold(k, gids):
+            return                                       # first buy only (a gold crew's own first buy still goes out);
+            # Dec 30: after a day a coin may come back as a SECOND RUN: alert() decides (cooldown kept otherwise)
         m['gids'] = gids
         with self.lock:
             a = self.aggs.get(k)
@@ -1757,11 +1786,41 @@ class Pipeline:
                       f"The team-buy alert for {sym} went out with checks pending. Result: {'; '.join(bad)}. Do not buy.",
                       ca, chain, priority=4, tags=['warning'])
 
+    def rerun(self, chain, ca, info, created, now):
+        """SECOND RUN: coin 6 h - 7 days old, MC under $1M and at most half of its high (it bled and is being bought
+        again). XENO (Dec 30): launched 27 Dec, high $186K, bled to $23-60K, then ran to $2M on 30 Dec."""
+        if not created or not info:
+            return False
+        age = now - created
+        mc = info.get('mc') or 0
+        hi = max(info.get('peak') or 0, self.targets.highs.get(f'{chain}|{ca}') or 0)
+        return FRESH_H * 3600 < age <= 7 * 86400 and 0 < mc <= FRESH_MC and hi > 0 and mc <= RERUN_X * hi
+
     def alert(self, chain, ca, info, sym, total, moves, teams, ok, why, pending, created, note=''):
         now = time.time()
+        rerun = self.rerun(chain, ca, info, created, now)
+        watch_only = not any((self.targets.gmap.get(g) or {}).get('_good') for g in teams)
+        age_s = (now - created) if created else None
+        fresh0 = age_s is not None and age_s <= FRESH_H * 3600 and (not info.get('mc') or info['mc'] <= FRESH_MC)
+        if age_s is not None and age_s > OLD_AGE and not rerun:
+            return False                                 # older than 3 days and not a second run: no push (as before)
+        if watch_only and not (fresh0 or rerun):
+            return False                                 # watch-only wallets: fresh launches and second runs only
         with self.alock:
-            if now - self.sent.get((chain, ca), 0) < COOLDOWN and not self.new_gold((chain, ca), teams):
+            last = self.sent.get((chain, ca), 0)
+            if now - last < COOLDOWN and not self.new_gold((chain, ca), teams) \
+                    and not (rerun and now - last > 86400 and not getattr(self, 'rerun_sent', {}).get((chain, ca))):
                 return False                             # alerted meanwhile (cooldown re-checked under the lock)
+            if watch_only:
+                self.wo_times = [t for t in getattr(self, 'wo_times', []) if now - t < 3600]
+                if len(self.wo_times) >= WATCH_PER_HOUR:
+                    log('watch-only hourly cap reached, skipping', sym)
+                    return False
+                self.wo_times.append(now)
+            if rerun:
+                if not hasattr(self, 'rerun_sent'):
+                    self.rerun_sent = {}
+                self.rerun_sent[(chain, ca)] = now
             self.sent_times = [t for t in self.sent_times if now - t < 3600]
             # audit 26: warnings and unchecked alerts now go out too; they may use PER_HOUR - CLEAN_RESERVE slots,
             # so a burst of risky small caps can never use up the hour before a clean or winning-crew buy
@@ -1815,8 +1874,17 @@ class Pipeline:
         #   age unknown and market cap fine: the old rules, never above 4
         gold = star in ('win', 'pick')
         fresh = age is not None and age <= FRESH_H and (not mc or mc <= FRESH_MC)
-        late_buy = (age is not None and age > FRESH_H) or (mc and mc > FRESH_MC)
-        if late_buy:
+        late_buy = ((age is not None and age > FRESH_H) or (mc and mc > FRESH_MC)) and not rerun
+        if watch_only:
+            title = '👀 WATCH-ONLY ' + title.replace('⚡ TEAM BUY', 'WALLET BUY')
+            body = ("Watch-only wallet (not a proven team yet): a lead, check the chart. ") + body
+        if rerun and not fresh:
+            hi = max(info.get('peak') or 0, self.targets.highs.get(f'{chain}|{ca}') or 0)
+            title = '🔁 SECOND RUN ' + title
+            body = (f"SECOND RUN: coin {age_txt}, MC ${mc:,.0f} = {mc / hi:.0%} of its high ${hi:,.0f}: "
+                    f"bled and being bought again. ") + body
+            prio = 3 if watch_only else (5 if gold else (4 if ok and not pending else 3))
+        elif late_buy:
             title = '🟥 LATE ' + title
             body = (f"LATE: {'coin ' + age_txt if age_txt else 'coin age unknown'}, MC ${mc:,.0f}. Not an early entry, "
                     f"don't chase. ") + body
@@ -1824,7 +1892,7 @@ class Pipeline:
         elif fresh:
             title = '🆕 FRESH LAUNCH ' + title
             body = f"FRESH LAUNCH: coin {age_txt}, MC ${mc:,.0f}. " + body
-            prio = 5 if gold else (4 if ok and not pending else 3)
+            prio = 3 if watch_only else (5 if gold else (4 if ok and not pending else 3))
         else:
             prio = min(4, (5 if gold else 4) if ok and not pending else (4 if gold else 3))
         if not self.send(title, body, ca, chain, priority=prio,
