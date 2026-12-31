@@ -67,6 +67,10 @@ details summary{cursor:pointer}.wl{display:flex;flex-wrap:wrap;gap:6px;margin-to
 .stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
 .stats div{background:var(--panel2);border-radius:8px;padding:6px 8px;min-width:0}.stats>div>span{display:block;font-size:11px;color:var(--muted)}.stats b{font-size:14px;font-variant-numeric:tabular-nums}
 .teams{display:flex;flex-wrap:wrap;gap:5px}
+tr.bx{cursor:pointer}tr.bx:hover td{background:rgba(127,127,127,.06)}tr.bx.open td{background:rgba(127,127,127,.09)}.bxa{display:inline-block;width:12px;color:var(--muted)}
+tr.bxd>td{padding:0 0 10px 0!important;background:rgba(127,127,127,.04)}.bxd-in{padding:10px 12px;overflow-x:auto}.bxd-h{font-size:13px;margin:0 0 8px}
+.bxd-t{width:100%;border-collapse:collapse;font-size:12.5px}.bxd-t th{font-weight:600;text-align:left;padding:5px 8px;opacity:.75;white-space:nowrap}.bxd-t th.n,.bxd-t td.n{text-align:right}
+.bxd-t td{padding:6px 8px;border-top:1px solid rgba(127,127,127,.18);vertical-align:top;white-space:nowrap}
 .links{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--blue);margin-top:auto}
 .feed{list-style:none;margin:0;padding:0}.feed li{display:flex;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);align-items:baseline}
 .feed li>span:last-child{min-width:0}
@@ -364,6 +368,24 @@ document.addEventListener('click',e=>{const a=e.target.closest('[data-coin]');if
 
 const dex=(c,ca)=>esc(DS[c]||!GTN[c]?`https://dexscreener.com/${net(DS,c)}/${encodeURIComponent(str(ca))}`:`https://www.geckoterminal.com/${GTN[c]}/tokens/${encodeURIComponent(str(ca))}`);
 const symOf=r=>esc(str(r.sym).trim()||'?');
+// Dec 31 (user): on the Best page a click on a coin opens a drop-down with every team's buy: when, at what MC, how much,
+// the peak since that buy and where it is now
+let BESTROWS=[];
+function bestDetail(h){const T=arr(h.team_buys);
+  if(!T.length)return`<div class="bxd-in"><div class="muted">Per-team buys arrive with the next scan (a few minutes). Teams in: </div><div class="teams">${chips(h.groups,8)}</div></div>`;
+  return`<div class="bxd-in"><div class="bxd-h">Who bought <b>${symOf(h)}</b>, in order (${T.length} team${T.length>1?'s':''})</div>
+  <table class="bxd-t"><thead><tr><th>Team</th><th>First buy</th><th class="n">MC at their buy</th><th class="n">Peak since their buy</th><th class="n">x now</th><th class="n">Bought</th><th class="n">Sold</th></tr></thead><tbody>
+  ${T.map((t,j)=>`<tr><td><span class="muted">${j+1}.</span> ${teamChip(t.g)}</td><td>${dt(t.ts)}<div class="muted">${ago(t.ts)}${j&&T[0].ts?` · ${dur(Math.max(0,t.ts-T[0].ts))} after the 1st`:''}</div></td>
+    <td class="n">${usd(t.mc)}</td><td class="n">${num(t.mc)?`${PKX(h.chain,h.ca,t.mc,t.pk,h.mc_now)}<div class="muted">${PKM(h.chain,h.ca,t.mc,t.pk,h.mc_now)}</div>`:'—'}</td>
+    <td class="n">${num(t.mc)?LX(h.chain,h.ca,t.mc):'—'}</td>
+    <td class="n"><span class="buy">${usd(t.usd)}</span><div class="muted">${t.buys} buy${t.buys>1?'s':''} · ${t.w} wallet${t.w>1?'s':''}</div></td>
+    <td class="n">${t.sells?`<span class="sell">${usd(t.sold)}</span><div class="muted">${t.sells} sell${t.sells>1?'s':''}</div>`:'<span class="muted">none</span>'}</td></tr>`).join('')}
+  </tbody></table></div>`}
+document.addEventListener('click',e=>{const tr=e.target.closest&&e.target.closest('tr.bx');if(!tr||e.target.closest('a,button,.chip,.tag'))return;
+  const nx=tr.nextElementSibling,a=tr.querySelector('.bxa');
+  if(nx&&nx.classList.contains('bxd')){nx.remove();tr.classList.remove('open');if(a)a.textContent='▸';return}
+  const h=BESTROWS[+tr.dataset.bi];if(!h)return;const d=document.createElement('tr');d.className='bxd';
+  d.innerHTML=`<td colspan="${tr.children.length}">${bestDetail(h)}</td>`;tr.after(d);tr.classList.add('open');if(a)a.textContent='▾'});
 function tokLink(r){return r.ca?`<a href="${gmgn(r.chain,r.ca)}" target="_blank" rel="noopener"><b>${symOf(r)}</b></a>`:`<b>${symOf(r)}</b>`}
 function links(r,extra=''){return`<div class="links">${r.ca?`${coinBtn(r.chain,r.ca,r.sym)}<a href="${gmgn(r.chain,r.ca)}" target="_blank" rel="noopener">GMGN</a><a href="${dex(r.chain,r.ca)}" target="_blank" rel="noopener">DexScreener</a>`:''}${extra}</div>`}
 const median=a=>{const s=a.filter(x=>x!=null).sort((x,y)=>x-y),n=s.length;if(!n)return null;return n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2};
@@ -585,7 +607,7 @@ function vBest(){
   </div>
   ${riskBar(nRisk)}<div class="bar seg"><button data-b="best" class="${bestMode==='best'?'on':''}">Best first</button><button data-b="worst" class="${bestMode==='worst'?'on':''}">Worst first</button></div>
   <div class="card scroll"><table><thead><tr><th>#</th><th>Token</th><th class="n">Peak x since 1st buy</th><th class="n">Peak MC</th><th class="n hide-m">MC at 1st buy</th><th class="n">MC now</th><th class="n">Now vs buy</th><th class="hide-m">Who bought</th><th class="n hide-m">Team bought</th><th class="hide-m">First buy</th></tr></thead><tbody>
-  ${rows.slice(0,300).map((h,i)=>`<tr><td class="muted">${i+1}</td><td>${tokLink(h)} ${stateTag(h)} ${riskTag(h)}<div class="chain">${esc(h.chain||'?')} · ${ageTxt(h)}</div></td>
+  ${(BESTROWS=rows.slice(0,300)).map((h,i)=>`<tr class="bx" data-bi="${i}" title="Click for each team's buys"><td class="muted"><span class="bxa">▸</span> ${i+1}</td><td>${tokLink(h)} ${stateTag(h)} ${riskTag(h)}<div class="chain">${esc(h.chain||'?')} · ${ageTxt(h)}</div></td>
     <td class="n">${PKX(h.chain,h.ca,h.mc_first,h.pk,h.mc_now)}</td><td class="n">${PKM(h.chain,h.ca,h.mc_first,h.pk,h.mc_now)}</td><td class="n hide-m">${usd(h.mc_first)}</td><td class="n">${LMC(h.chain,h.ca,h.mc_now)}</td><td class="n">${LCH(h.chain,h.ca,h.mc_first,h.change)}</td>
     <td class="hide-m"><div class="teams">${chips(h.groups,3)}</div></td>
     <td class="n hide-m"><span class="buy">${usd(h.buy_usd)}</span></td><td class="hide-m muted">${ago(h.first_buy)}</td></tr>`).join('')||`<tr><td colspan="10" class="empty">Nothing here yet${age==='fresh'?'. Try "Any age"':''}.</td></tr>`}
