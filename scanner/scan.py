@@ -436,8 +436,8 @@ def token_state(info):
     age_h = (NOW - created) / 3600 if created else None
     if (ch6 is not None and ch6 <= -35) or (ch24 is not None and ch24 <= -60) or (peak and mc and mc < 0.4 * peak):
         return 'fading', age_h
-    if age_h is not None and age_h <= 24:
-        return 'fresh', age_h
+    if age_h is not None and age_h <= 6:
+        return 'fresh', age_h                     # Dec 31: fresh = 6 h, as everywhere else (was 24 h)
     if (ch1 or 0) >= 10 or (ch6 or 0) >= 25:
         return 'running', age_h
     return 'older', age_h
@@ -974,10 +974,15 @@ def sym_book(tokens, disc_rows=()):
         row[1] = max(row[1] or 0, peak or 0)
     for k, v in (tokens or {}).items():
         if '|' in k and isinstance(v, dict):
-            add(k.split('|', 1)[0], k.split('|', 1)[1], v.get('sym'), v.get('created'), max(v.get('peak') or 0, v.get('mc') or 0))
+            # Dec 31: a peak only counts if real liquidity backed it (fake-MC copies "reached $3,338,633M")
+            lm = v.get('liq_max') or 0
+            pk = min(max(v.get('peak') or 0, v.get('mc') or 0), 40 * lm) if lm >= 8000 else 0
+            add(k.split('|', 1)[0], k.split('|', 1)[1], v.get('sym'), v.get('created'), pk)
     for r in disc_rows or ():
         if r.get('chain') and r.get('ca'):
-            add(r['chain'], r['ca'], r.get('sym'), r.get('created'), max(r.get('ath') or 0, r.get('mc') or 0))
+            lq = r.get('liq') or 0
+            add(r['chain'], r['ca'], r.get('sym'), r.get('created'),
+                min(max(r.get('ath') or 0, r.get('mc') or 0), 40 * lq) if lq >= 8000 else 0)
     SYM_BOOK.clear()
     SYM_BOOK.update(book)
 
@@ -3295,7 +3300,16 @@ class CandleWorker(threading.Thread):
         super().__init__(daemon=True)
         self.stop_at, self.halt, self.done, self.err = stop_at, threading.Event(), False, None
         self.want = board_want()
-        self.st = dict(cpk=json.loads(json.dumps(st.get('cpk') or {})), fresh_liqmax=dict(st.get('fresh_liqmax') or {}))
+        self.st = dict(cpk=json.loads(json.dumps(st.get('cpk') or {})), fresh_liqmax=dict(st.get('fresh_liqmax') or {}),
+                       safe=dict(st.get('safe') or {}))
+        # Dec 31 (user: "make sure we are showing no scams"): holder / honeypot checks for every coin on every board
+        # and in the feed, newest first (6 h cache), done here while the chains are scanned
+        keys = list(self.want)
+        for m in sorted(load(os.path.join(OUT, 'moves.json'), {}).get('rows', []), key=lambda m: -(m.get('ts') or 0))[:300]:
+            keys.append(f"{m.get('chain')}|{m.get('ca')}")
+        sf = self.st['safe']
+        self.safe_todo = [k for k in dict.fromkeys(keys) if '|' in k and k.split('|', 1)[0] in GT_NET
+                          and NOW - ((sf.get(k) or {}).get('at') or 0) > SAFE_TTL][:40]
         self.tokens = {k: dict(tokens[k]) for k in self.want if isinstance(tokens.get(k), dict)}
         # Dec 30: EVM first buys to check against what the wallet paid (fresh_book runs too late in a pass for it)
         ff = st.get('fresh_first') or {}
@@ -3329,6 +3343,14 @@ class CandleWorker(threading.Thread):
             th.start()
         for th in ths:
             th.join(timeout=max(1, t_paid - time.time() + 10))
+        n0 = SAFE_CALLS[0]
+        for k in self.safe_todo:
+            if not alive() or SAFE_CALLS[0] - n0 >= 40:
+                break
+            try:
+                safety(k.split('|', 1)[0], k.split('|', 1)[1], self.st, budget=SAFE_CALLS[0] + 1)
+            except Exception:
+                pass
         try:
             cpeaks(self.st, self.tokens, self.want, budget=self.MAX_GT, alive=alive)
         except Exception as e:
@@ -3952,6 +3974,10 @@ def main():
         cworker.join(timeout=25)
         try:                                         # rows are published one assignment each: safe to merge
             st['cpk'] = dict(list(cworker.st['cpk'].items()))
+            msf = st.setdefault('safe', {})
+            for k, v in list(cworker.st['safe'].items()):
+                if (v.get('at') or 0) > ((msf.get(k) or {}).get('at') or 0):
+                    msf[k] = v
         except Exception as e:
             ERRORS.append(f'candle merge: {type(e).__name__}')
         if not cworker.done:
