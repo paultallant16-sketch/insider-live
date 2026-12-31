@@ -806,6 +806,17 @@ def add_real_peaks(st, frb, alerts, hrows, srows):
         if f0 and f0.get('ts') and f0.get('mc') and r.get('first_buy') and f0['ts'] < r['first_buy']:
             r['first_buy_window'], r['mc_first_window'] = r['first_buy'], r.get('mc_first')
             r['first_buy'], r['mc_first'] = f0['ts'], f0['mc']
+            # Dec 31: the drop-down of team buys starts with that real first buy too (安静的鹅: row said 1d ago at
+            # $2.7K, drop-down only listed the teams of the last hours)
+            tbs = r.setdefault('team_buys', [])
+            t0 = next((t for t in tbs if t.get('g') == f0.get('g')), None)
+            if t0 is None:
+                tbs.insert(0, dict(g=f0.get('g') or '?', ts=f0['ts'], mc=round(f0['mc']), usd=round(f0.get('usd') or 0, 2),
+                                   buys=1, w=1, sells=0, sold=0, last=f0['ts'], early=1))
+            elif f0['ts'] < (t0.get('ts') or 9e18):
+                t0['ts'], t0['mc'], t0['early'] = f0['ts'], round(f0['mc']), 1
+            tbs.sort(key=lambda t: t.get('ts') or 9e18)
+            del tbs[15:]
         fixb(r, 'mc_first', r.get('first_buy'))
         if r.get('mc_first') and r.get('mc_now'):
             r['change'] = round(r['mc_now'] / r['mc_first'] - 1, 4)
