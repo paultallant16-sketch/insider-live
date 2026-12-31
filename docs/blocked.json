@@ -1,7 +1,8 @@
 {
 "note": "Coins blocked after the 29 Dec audit (GMGN + DexScreener checks). chain|ca -> reason.",
-"updated": "2026-12-31T02:20Z",
+"updated": "2026-12-31T02:40Z",
 "coins": {
+"Solana|GywmEHPFBj7cNyUvCVww4f9Py8Bc46b7jq3xMZZPZoCt": "bot-churned: $437K volume in 14 min on $27K liquidity; its buyers are MEV/sandwich and dust bots (20 of them funded by one wallet)",
 "Robinhood|0x54e09ad33f7aaec354d00363f42776fcd6e4fb8e": "liquidity pulled ($1), no trades",
 "Robinhood|0x68ceb3d3b3cd39cf2f21db41f7a952520e43a0bb": "honeypot (GMGN), trading stopped",
 "Robinhood|0xbcf2f60bffaa5ccb19a5897ac66daa0955ca8014": "liquidity drained ($0)",
