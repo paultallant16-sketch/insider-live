@@ -2717,6 +2717,51 @@ def watch_book(out_groups, moves, gwal, budget_s=45):
     return dict(updated=NOW, teams=teams)
 
 
+BOT_FLIP_S = 90          # bought and sold the same coin within 90 s: a bot round trip, not a team buy
+BOT_DUST_USD = 25        # buys under $25 ...
+BOT_KEEP_S = 14 * 86400
+
+
+def drop_bots(moves, st):
+    """Dec 31 (user: PLUTO GywmEH... "this is a scam why aren't we catching this"): the 'teams' that bought it were
+    MEV / sandwich and dust bots that buy $5-$200 and sell seconds later on every new coin, so a bot-churned coin looked
+    like 8 teams buying. A wallet is a bot when 4+ of its buys are nearly all dust (80% under $25), or when it
+    round-trips coins within 90 s again and again (5+ flips on 4+ coins, 60%+ of its buys). Bots are remembered for
+    14 days and their moves never count as team buys (feed, hot, fresh, alerts, first buyer)."""
+    bw = st.setdefault('botw', {})
+    by, nb, small, flips, coins = {}, {}, {}, {}, {}
+    for m in moves:
+        if m['side'] in ('buy', 'sell'):
+            by.setdefault((m['wallet'], m['ca']), []).append(m)
+    for (w, ca), L in by.items():
+        L.sort(key=lambda m: m['ts'])
+        lb = None
+        for m in L:
+            if m['side'] == 'buy':
+                lb = m['ts']
+                nb[w] = nb.get(w, 0) + 1
+                small[w] = small.get(w, 0) + ((m.get('usd') or 0) < BOT_DUST_USD)
+            elif lb is not None and m['ts'] - lb <= BOT_FLIP_S:
+                flips[w] = flips.get(w, 0) + 1
+                coins.setdefault(w, set()).add(ca)
+                lb = None
+    new = 0
+    for w, n in nb.items():
+        dust = n >= 4 and small.get(w, 0) >= 0.8 * n
+        churn = flips.get(w, 0) >= 5 and len(coins.get(w, ())) >= 4 and flips[w] >= 0.6 * n
+        if dust or churn:
+            new += w not in bw
+            bw[w] = NOW
+    for w in [w for w, t in bw.items() if NOW - t > BOT_KEEP_S]:
+        del bw[w]
+    ff = st.get('fresh_first') or {}
+    for k in [k for k, f in ff.items() if f.get('w') in bw]:
+        del ff[k]                                     # a bot's buy is never "the first buy"
+    out = [m for m in moves if m['wallet'] not in bw]
+    print(f'  bots: {len(bw)} wallets ({new} new), {len(moves) - len(out)} moves dropped')
+    return out
+
+
 def fresh_book(out_groups, pk, tokens, moves, st, good_ids, budget_s=40):
     """docs/data/fresh.json (Dec 26/28, user: "we want to see the best hits, not a lot of shit").
     Every coin our teams or wallets bought within 6 hours of its launch, last 7 days, judged strictly:
@@ -4122,6 +4167,7 @@ def main():
     moves = [m for m in moves if m['ts'] >= cut]
     moves.sort(key=lambda m: -m['ts'])
     moves = moves[:6000]
+    moves = drop_bots(moves, st)
     kmoves = [m for m in kmoves if m['ts'] >= cut and m['side'] != 'internal']
     kmoves.sort(key=lambda m: -m['ts'])
     kmoves = kmoves[:6000]

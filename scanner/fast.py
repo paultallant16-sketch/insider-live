@@ -639,6 +639,7 @@ class Targets:
         self.tokens = {}           # scan.token_info cache
         self.safe = {}             # holder / honeypot checks, cached 6 h like the slow loop
         self.highs = {}            # coin -> real high since our first buy (state cpk), for SECOND RUN pushes
+        self.bots = set()
         self.loaded = 0.0
 
     def reload(self, pull=GIT_PULL):
@@ -660,6 +661,7 @@ class Targets:
         for k, v in (st.get('safe') or {}).items():
             if k not in self.safe or (self.safe[k].get('at') or 0) < (v.get('at') or 0):
                 self.safe[k] = v
+        self.bots = set((st.get('botw') or {}).keys())          # Dec 31: bot wallets found by the slow scan
         self.highs = {k: max([m for _, m in (v.get('stair') or [])] or [0])       # real highs (candles), for SECOND RUN
                       for k, v in (st.get('cpk') or {}).items()}
         try:                                                   # dump-ring / insider-dump flags per token
@@ -1473,6 +1475,8 @@ class Pipeline:
             + (f" (woke up after {m['woke']} days)" if m.get('woke') else ''))
         if late > MAX_LATE:
             return
+        if w in getattr(self.targets, 'bots', ()) or m['wallet'] in getattr(self.targets, 'bots', ()):
+            return                                       # Dec 31: MEV / sandwich / dust bot (scan.drop_bots), never a team buy
         k = (chain, m['ca'])
         if time.time() - self.sent.get(k, 0) < min(COOLDOWN, 86400) and not self.new_gold(k, gids):
             return                                       # first buy only (a gold crew's own first buy still goes out);
