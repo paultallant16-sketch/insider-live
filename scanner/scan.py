@@ -625,6 +625,8 @@ def board_want():
         w(r.get('chain'), r.get('ca'), r.get('first_alert'))
     for r in load(os.path.join(OUT, 'hot.json'), {}).get('rows', [])[:200]:
         w(r.get('chain'), r.get('ca'), r.get('first_buy'))
+        for t in (r.get('team_buys') or [])[:6]:
+            w(r.get('chain'), r.get('ca'), t.get('ts'))
     for r in load(os.path.join(OUT, 'signals.json'), {}).get('rows', []):
         w(r.get('chain'), r.get('ca'), r.get('first_signal'))
     for t in load(os.path.join(OUT, 'watch.json'), {}).get('teams', []):
@@ -835,6 +837,16 @@ def add_real_peaks(st, frb, alerts, hrows, srows):
         p = pk(r.get('chain'), r.get('ca'), r.get('first_alert'))
         if p:
             r['pk'] = round(p)
+    for r in hrows or []:
+        for t in r.get('team_buys') or []:            # each team's own buy: MC checked on its candle, peak since it
+            ck = f"{r.get('chain')}|{r.get('ca')}"
+            if t.get('mc'):
+                nb = base_mc(st, ck, t['ts'], t['mc'])
+                if nb and nb != t['mc']:
+                    t['mc_scan'], t['mc'] = t['mc'], nb
+            p = pk(r.get('chain'), r.get('ca'), t.get('ts'))
+            if p:
+                t['pk'] = round(p)
     for r in hrows or []:
         p = pk(r.get('chain'), r.get('ca'), r.get('first_buy'))
         if p:
@@ -4196,8 +4208,20 @@ def main():
         k = f"{m['chain']}|{m['ca']}"
         h = hot.setdefault(k, dict(chain=m['chain'], ca=m['ca'], sym=m['sym'], first_buy=None, mc_first=None,
                                    buy_usd=0.0, sell_usd=0.0, buys=0, sells=0, wallets=set(), groups=set(),
-                                   last=0, buys_6h=0, usd_6h=0.0, groups_6h=set()))
+                                   last=0, buys_6h=0, usd_6h=0.0, groups_6h=set(), tb={}))
         h['last'] = max(h['last'], m['ts'])
+        for g in m['groups']:                       # Dec 31 (user): per team, when it bought, at what MC, how much
+            t = h['tb'].setdefault(g, dict(g=g, ts=None, mc=None, usd=0.0, buys=0, w=set(), sells=0, sold=0.0, last=0))
+            t['last'] = max(t['last'], m['ts'])
+            if m['side'] == 'buy':
+                if t['ts'] is None:
+                    t['ts'], t['mc'] = m['ts'], m.get('mc')
+                t['buys'] += 1
+                t['usd'] += m.get('usd') or 0
+                t['w'].add(m['wallet'])
+            else:
+                t['sells'] += 1
+                t['sold'] += m.get('usd') or 0
         if m['side'] == 'buy':
             if h['first_buy'] is None:
                 h['first_buy'], h['mc_first'] = m['ts'], m.get('mc')
@@ -4241,7 +4265,11 @@ def main():
                           buy_usd=round(h['buy_usd'], 2), sell_usd=round(h['sell_usd'], 2), buys=h['buys'],
                           sells=h['sells'], n_wallets=len(h['wallets']), n_groups=len(h['groups']),
                           groups=sorted(h['groups'])[:8], buys_6h=h['buys_6h'], usd_6h=round(h['usd_6h'], 2),
-                          groups_6h=sorted(h['groups_6h'])[:12], **token_extra(info)))
+                          groups_6h=sorted(h['groups_6h'])[:12],
+                          team_buys=[dict(g=t['g'], ts=t['ts'], mc=round(t['mc']) if t['mc'] else None, usd=round(t['usd'], 2),
+                                          buys=t['buys'], w=len(t['w']), sells=t['sells'], sold=round(t['sold'], 2), last=t['last'])
+                                     for t in sorted(h['tb'].values(), key=lambda t: t['ts'] or 9e18) if t['ts']][:15],
+                          **token_extra(info)))
     hrows.sort(key=lambda r: (QUALITY_ORDER.get(r['quality'], 9), bool(r.get('fate')), -(r['last_buy'] or 0)))   # the 800 kept: proven first, live before died
 
     # follower score: what copying each team would have done lately. The research grade measures who was early,
