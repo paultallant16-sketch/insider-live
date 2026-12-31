@@ -227,7 +227,7 @@ const gmgn=(c,ca)=>esc(`https://gmgn.ai/${net(GM,c)}/token/${encodeURIComponent(
    straight from DexScreener in your browser and refreshed every 20 s. "live" = fetched just now; "no liquidity" =
    under $1K in the pool, so the price is not real; "not trading" = no DEX pool exists right now. ---- */
 j('safe.json').then(x=>{if(x&&x.coins){for(const [k,v] of Object.entries(x.coins))if(!HOLD[k])HOLD[k]={n:v.n,hp:!!v.hp};lpFarm();lpPaint()}});   // holder/honeypot checks done by the scanner
-let BLOCKED={};fetch('blocked.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():{}).then(x=>{BLOCKED=(x&&x.coins)||{};lpFarm();lpPaint()}).catch(()=>{});   // coins blocked after a manual audit
+let BLOCKED={};fetch('blocked.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():{}).then(x=>{BLOCKED=(x&&x.coins)||{};lpFarm();lpPaint();try{if(D.meta&&D.meta.updated)render(true)}catch(_){}}).catch(()=>{});   // coins blocked after a manual audit
 const HOLD={},LPtried=new Set(),LP={},DSC={Solana:'solana',Ethereum:'ethereum',Base:'base',BSC:'bsc',Robinhood:'robinhood',Ink:'ink'};let lpRun=false;
 function lpKey(c,ca){return str(c)+'|'+str(ca)}
 function tradeable(v){if(!v||v.none)return[false,'no DEX pool'];if(v.farm)return[false,v.farm];if((v.tx24||0)<10)return[false,'no trades in 24h'];if(v.tx6===0)return[false,'no trades in the last 6 hours (the price shown is old)'];if((v.sells24||0)<5)return[false,'almost no sells (possible honeypot)'];
@@ -581,7 +581,8 @@ function tokCard(h){
 function vHot(){
   const base0=D.hot.filter(h=>inChain(h)&&cnt(h.buys_6h)>0&&freshOK(h)&&match(h)),base=base0.filter(safeOK),nRisk=base0.length-base.length;
   const rows=base.filter(h=>hotSmall||hotLegit(h)).sort((a,b)=>heat(b)-heat(a)),hidden=base.length-rows.length;
-  const h0=rows.find(h=>!BLOCKED[lpKey(h.chain,h.ca)])||rows[0];   // never a blocked coin as the herolet hx;
+  const h0=rows.find(h=>!BLOCKED[lpKey(h.chain,h.ca)])||rows[0];   // never a blocked coin as the hero
+  let hx;
   if(h0){const ids=g6(h0),np=provenIn(ids);hx=hero('Hottest right now',`🔥 ${tokLink(h0)} <span class="muted" style="font-weight:400">${esc(h0.chain||'?')} · ${ageTxt(h0)}</span> · peak ${PKX(h0.chain,h0.ca,h0.mc_first,h0.pk,h0.mc_now)} since the first team buy, now ${LCH(h0.chain,h0.ca,h0.mc_first,h0.change)}`,
     `Why: <b>${plural(ids.length,'team')}</b>${np?` (${np} proven)`:''} and <b>${plural(cnt(h0.n_wallets),'wallet')}</b> put <b>${usd(h0.usd_6h)}</b> in over the last 6h · last team buy <b>${ago(h0.last_buy||h0.last)}</b> · MC now <b>${LMC(h0.chain,h0.ca,h0.mc_now)}</b> ${stateTag(h0)} ${riskTag(h0)}<div class="teams" style="margin-top:6px">${chips(ids)}</div>`,num(h0.change)>0?'up':'muted')}
   else hx=hero('Hottest right now','Nothing hot right now','No proven team put real money into a fresh token in the last 6 hours. The live alert strip at the top shows the next team buy the moment it happens.','faint');
@@ -611,7 +612,7 @@ function vBest(){
   const n=all.length,upN=all.filter(h=>num(h.change)>0).length,med=median(all.map(h=>num(h.change))),dbl=all.filter(h=>PX(h)>=2).length;
   const rows=[...all].sort((a,b)=>bestMode==='best'?PX(b)-PX(a):num(a.change)-num(b.change));
   const b0=all.filter(h=>!BLOCKED[lpKey(h.chain,h.ca)]).sort((a,b)=>PX(b)-PX(a))[0]||all[0];
-  const hx=b0?hero('Best in the last 7 days',`${tokLink(b0)} <span class="muted" style="font-weight:400">${esc(b0.chain||'?')}</span> · peak ${PKX(b0.chain,b0.ca,b0.mc_first,b0.pk,b0.mc_now)} since the first team buy`,`MC <b>${usd(b0.mc_first)}</b> at the first team buy, peak <b>${PKM(b0.chain,b0.ca,b0.mc_first,b0.pk,b0.mc_now)}</b>, <b>${LMC(b0.chain,b0.ca,b0.mc_now)}</b> now (${LCH(b0.chain,b0.ca,b0.mc_first,b0.change)}) · first bought ${ago(b0.first_buy)} · overall <b>${n?Math.round(100*upN/n):0}%</b> of ${n} tokens are up, median ${pct(med)}<div class="teams" style="margin-top:6px">${chips(b0.groups,4)}</div>`,num(b0.change)>0?'up':'down'):hero('Best in the last 7 days','No tokens to rank yet','','faint');
+  const hx=b0?hero('Best in the last 7 days',`${tokLink(b0)} <span class="muted" style="font-weight:400">${esc(b0.chain||'?')}</span> · peak ${PKX(b0.chain,b0.ca,b0.mc_first,b0.pk,b0.mc_now)} since the first team buy`,`MC <b>${usd(b0.mc_first)}</b> at the first team buy, peak <b>${PKM(b0.chain,b0.ca,b0.mc_first,b0.pk,b0.mc_now)}</b>, <b>${LMC(b0.chain,b0.ca,b0.mc_now)}</b> now (${LCH(b0.chain,b0.ca,b0.mc_first,b0.change)}) · first bought ${ago(b0.first_buy)} · overall <b>${n?Math.round(100*upN/n):0}%</b> of ${n} tokens are up, median peak ${fx(median(all.map(PX).filter(x=>x>0)))}<div class="teams" style="margin-top:6px">${chips(b0.groups,4)}</div>`,num(b0.change)>0?'up':'down'):hero('Best in the last 7 days','No tokens to rank yet','','faint');
   $('#view').innerHTML=`${bigCatches()}${hx}<p class="lead">Every token a team bought in the last 7 days, ranked by its real peak since the first team buy (peak market cap ÷ market cap at that buy, from price candles). Where it is now is shown next to it. Worst first ranks by where it is now. This is the honest scoreboard: the losers are shown too.</p>${freshBar()}
   <div class="summary">
     <div class="kpi"><span>Tokens tracked</span><b>${n}</b></div>
