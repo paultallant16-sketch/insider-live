@@ -67,7 +67,8 @@ details summary{cursor:pointer}.wl{display:flex;flex-wrap:wrap;gap:6px;margin-to
 .stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
 .stats div{background:var(--panel2);border-radius:8px;padding:6px 8px;min-width:0}.stats>div>span{display:block;font-size:11px;color:var(--muted)}.stats b{font-size:14px;font-variant-numeric:tabular-nums}
 .teams{display:flex;flex-wrap:wrap;gap:5px}
-tr.bx{cursor:pointer}tr.bx:hover td{background:rgba(127,127,127,.06)}tr.bx.open td{background:rgba(127,127,127,.09)}.bxa{display:inline-block;width:12px;color:var(--muted)}
+tr.bx{cursor:pointer}
+tr.bx>td.n,.bxd-t td.n{white-space:nowrap}tr.bx:hover td{background:rgba(127,127,127,.06)}tr.bx.open td{background:rgba(127,127,127,.09)}.bxa{display:inline-block;width:12px;color:var(--muted)}
 tr.bxd>td{padding:0 0 10px 0!important;background:rgba(127,127,127,.04)}.bxd-in{padding:10px 12px;overflow-x:auto}.bxd-h{font-size:13px;margin:0 0 8px}
 .bxd-t{width:100%;border-collapse:collapse;font-size:12.5px}.bxd-t th{font-weight:600;text-align:left;padding:5px 8px;opacity:.75;white-space:nowrap}.bxd-t th.n,.bxd-t td.n{text-align:right}
 .bxd-t td{padding:6px 8px;border-top:1px solid rgba(127,127,127,.18);vertical-align:top;white-space:nowrap}
@@ -265,7 +266,11 @@ function lpPaint(){
       if(BLOCKED[k]||(v&&(v.farm||(v.liq!=null&&v.liq<1000)||(v.liq!=null&&v.mc>40*v.liq)))||(h&&(h.hp||(h.n!=null&&h.n<50)))){const r=e.closest('li');if(r&&r.style.display!=='none'){r.style.display='none';r.setAttribute('data-lphid','1')}}return}
     const k=e.dataset.lp,v=LP[k];if(v?tradeable(v)[0]:!LPtried.has(k))return;const r=e.closest('tr,.fcard,.pick,.tok,.card,.sig,li,.hs,.hero');if(r&&r.style.display!=='none'){r.style.display='none';r.setAttribute('data-lphid','1')}});   // fails the live check, or we tried and could not verify it
   document.querySelectorAll('[data-lpx]').forEach(e=>{const v=LP[e.dataset.lpx],b=num(e.dataset.buy);if(!v)return;if(v.mc&&b&&tradeable(v)[0]){const x=v.mc/b;e.innerHTML=`<b class="${x>=1?'up':'down'}">${fx(x)}</b>`}else e.innerHTML='<span class="muted">—</span>'});
-  document.querySelectorAll('tbody').forEach(tb=>{let n=0;tb.querySelectorAll(':scope>tr.bx').forEach(tr=>{if(tr.style.display==='none'){const d=tr.nextElementSibling;if(d&&d.classList.contains('bxd'))d.remove();tr.classList.remove('open');return}const c=tr.querySelector('.bxn');if(c)c.textContent=++n})});   // ranks with no gaps
+  let reP=0;
+  document.querySelectorAll('tbody').forEach(tb=>{let n=0;tb.querySelectorAll(':scope>tr.bx').forEach(tr=>{if(tr.style.display==='none'){const d=tr.nextElementSibling;if(d&&d.classList.contains('bxd'))d.remove();tr.classList.remove('open');return}const c=tr.querySelector('.bxn');if(c)c.textContent=++n;
+    const h=typeof BESTROWS!=='undefined'&&BESTROWS[+tr.dataset.bi],nx=tr.nextElementSibling;
+    if(h&&BXOPEN.has(lpKey(h.chain,h.ca))&&!(nx&&nx.classList.contains('bxd'))){bxOpen(tr,h);reP=1}})});   // ranks with no gaps; open drop-downs stay open
+  if(reP)setTimeout(lpPaint,0);
   document.querySelectorAll('[data-lppk]').forEach(e=>{e.innerHTML=pkx(e.dataset.lppk,e.dataset.buy,e.dataset.pk,e.dataset.now)});
   document.querySelectorAll('[data-lppm]').forEach(e=>{e.innerHTML=usd(pkVal(e.dataset.lppm,e.dataset.buy,e.dataset.pk,e.dataset.now))});
   document.querySelectorAll('[data-lpc]').forEach(e=>{e.innerHTML=chTxt(e.dataset.lpc,e.dataset.buy,e.dataset.fb===''?null:Number(e.dataset.fb))});
@@ -379,7 +384,7 @@ function bestDetail(h){const T=arr(h.team_buys);
   if(!T.length)return`<div class="bxd-in"><div class="muted">Per-team buys arrive with the next scan (a few minutes). Teams in: </div><div class="teams">${chips(h.groups,8)}</div></div>`;
   return`<div class="bxd-in"><div class="bxd-h">Who bought <b>${symOf(h)}</b>, in order (${T.length} team${T.length>1?'s':''})</div>
   <table class="bxd-t"><thead><tr><th>Team</th><th>First buy</th><th class="n">MC at their buy</th><th class="n">Peak since their buy</th><th class="n">x now</th><th class="n">Bought</th><th class="n">Sold</th></tr></thead><tbody>
-  ${T.map((t,j)=>`<tr><td><span class="muted">${j+1}.</span> ${teamChip(t.g)}</td><td>${dt(t.ts)}<div class="muted">${ago(t.ts)}${j&&T[0].ts?` · ${dur(Math.max(0,t.ts-T[0].ts))} after the 1st`:''}</div></td>
+  ${T.map((t,j)=>`<tr><td><span class="muted">${j+1}.</span> ${teamChip(t.g)}${t.early?' <span class="tag" title="The first buy we saw on this coin">first buyer</span>':''}</td><td>${dt(t.ts)}<div class="muted">${ago(t.ts)}${j&&T[0].ts?` · ${dur(Math.max(0,t.ts-T[0].ts))} after the 1st`:''}</div></td>
     <td class="n">${usd(t.mc)}</td><td class="n">${num(t.mc)?`${PKX(h.chain,h.ca,t.mc,t.pk,h.mc_now)}<div class="muted">${PKM(h.chain,h.ca,t.mc,t.pk,h.mc_now)}</div>`:'—'}</td>
     <td class="n">${num(t.mc)?LX(h.chain,h.ca,t.mc):'—'}</td>
     <td class="n"><span class="buy">${usd(t.usd)}</span><div class="muted">${t.buys} buy${t.buys>1?'s':''} · ${t.w} wallet${t.w>1?'s':''}</div></td>
@@ -388,8 +393,10 @@ function bestDetail(h){const T=arr(h.team_buys);
 document.addEventListener('click',e=>{const tr=e.target.closest&&e.target.closest('tr.bx');if(!tr||e.target.closest('a,button,.chip,.tag'))return;
   const nx=tr.nextElementSibling,a=tr.querySelector('.bxa');
   if(nx&&nx.classList.contains('bxd')){nx.remove();tr.classList.remove('open');if(a)a.textContent='▸';return}
-  const h=BESTROWS[+tr.dataset.bi];if(!h)return;const d=document.createElement('tr');d.className='bxd';
-  d.innerHTML=`<td colspan="${tr.children.length}">${bestDetail(h)}</td>`;tr.after(d);tr.classList.add('open');if(a)a.textContent='▾'});
+  const h=BESTROWS[+tr.dataset.bi];if(!h)return;bxOpen(tr,h);try{lpPaint()}catch(_){}});
+const BXOPEN=new Set();
+document.addEventListener('click',e=>{const tr=e.target.closest&&e.target.closest('tr.bx');if(!tr||e.target.closest('a,button,.chip,.tag'))return;const h=BESTROWS[+tr.dataset.bi];if(!h)return;const k=lpKey(h.chain,h.ca);tr.classList.contains('open')?BXOPEN.add(k):BXOPEN.delete(k)});
+function bxOpen(tr,h){const d=document.createElement('tr');d.className='bxd';d.innerHTML=`<td colspan="${tr.children.length}">${bestDetail(h)}</td>`;tr.after(d);tr.classList.add('open');const a=tr.querySelector('.bxa');if(a)a.textContent='▾'}
 function tokLink(r){if(r.ca&&BLOCKED[lpKey(r.chain,r.ca)])return`<s class="faint">${symOf(r)}</s> <span class="tag down" title="${esc(BLOCKED[lpKey(r.chain,r.ca)])}">⛔ scam</span>`;return r.ca?`<a href="${gmgn(r.chain,r.ca)}" target="_blank" rel="noopener"><b>${symOf(r)}</b></a>`:`<b>${symOf(r)}</b>`}
 function links(r,extra=''){return`<div class="links">${r.ca?`${coinBtn(r.chain,r.ca,r.sym)}<a href="${gmgn(r.chain,r.ca)}" target="_blank" rel="noopener">GMGN</a><a href="${dex(r.chain,r.ca)}" target="_blank" rel="noopener">DexScreener</a>`:''}${extra}</div>`}
 const median=a=>{const s=a.filter(x=>x!=null).sort((x,y)=>x-y),n=s.length;if(!n)return null;return n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2};
